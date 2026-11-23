@@ -22,3 +22,5 @@ apm.*
 !.synapse/active-roadmap.md
 !.synapse/memory/
 
+# Gosling 
+.gosling
