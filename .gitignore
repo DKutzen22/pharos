@@ -1,1 +1,24 @@
 .Rproj.user
+*.sqlite-shm
+*.sqlite-wal
+inst/extdata/*.sqlite-shm
+inst/extdata/*.sqlite-wal
+
+# APM dependencies
+apm_modules/
+.apm-local
+.agents/
+apm.*
+
+# Synapse Ephemeral State
+.synapse/state/*.tmp.md
+.synapse/scratch-*
+.synapse/state/tmp/
+
+# Keep Persistent State Tracked
+!.synapse/state.json
+!.synapse/context.md
+!.synapse/handoff.md
+!.synapse/active-roadmap.md
+!.synapse/memory/
+

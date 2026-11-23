@@ -1,0 +1,3 @@
+gene_id	start	stop	frame	product	phrog	category
+feat_001	1	150	+	terminase small subunit	phrog_101	head and packaging
+feat_002	151	240	+	portal protein	phrog_102	head and packaging

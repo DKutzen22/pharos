@@ -1,0 +1,8 @@
+{
+  "active_repo": "pharos",
+  "branch": "main",
+  "last_session": "2026-11-22T21:30:00-07:00",
+  "objective": "Elevate Pharos UI/UX, integrate shiny.gosling, resolve catalog and dropdown clipping, and establish protein curation roadmap",
+  "current_blockers": [],
+  "next_action": "Design and scaffold the Protein Inspector view module with in-app NCBI BLAST curation and prioritized GBK export"
+}
