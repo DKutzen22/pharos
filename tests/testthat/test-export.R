@@ -1,0 +1,213 @@
+testthat::test_that("Non-blocking chunked FASTA streaming writes valid records", {
+  tmp_db <- tempfile(fileext = ".sqlite")
+  tmp_fasta <- tempfile(fileext = ".faa")
+  on.exit(unlink(c(tmp_db, tmp_fasta)), add = TRUE)
+
+  pool <- get_db_pool(db_path = tmp_db)
+  on.exit(pool::poolClose(pool), add = TRUE)
+
+  phage_df <- data.frame(
+    phage_id = "stream_phage",
+    run_id = NA_character_,
+    accession = "ACC_001",
+    organism = "Phage isolate",
+    length_bp = 10000L,
+    gc_content = 0.5,
+    topology = "linear",
+    source_type = "genbank",
+    source_file = "test.gbk",
+    stringsAsFactors = FALSE
+  )
+
+  features_df <- data.frame(
+    phage_id = "stream_phage",
+    locus_tag = paste0("TAG_", 1:10),
+    feature_type = "CDS",
+    start_pos = (0:9) * 1000L,
+    end_pos = (1:10) * 1000L,
+    strand = 1L,
+    is_partial = 0L,
+    nt_seq = "ATG",
+    aa_seq = "MKLL",
+    gene_symbol = "geneA",
+    stringsAsFactors = FALSE
+  )
+
+  db_insert_phage_transaction(pool, phage_df = phage_df, features_df = features_df)
+
+  stream_fasta_export(pool, phage_ids = "stream_phage", seq_type = "aa", output_file = tmp_fasta, chunk_size = 3)
+
+  testthat::expect_true(file.exists(tmp_fasta))
+  lines <- readLines(tmp_fasta)
+  testthat::expect_equal(sum(grepl("^>TAG_", lines)), 10)
+})
+
+testthat::test_that("export_phage_to_genbank generates valid GenBank and enforces evidence hierarchy", {
+  tmp_db <- tempfile(fileext = ".sqlite")
+  tmp_gbk <- tempfile(fileext = ".gbk")
+  on.exit(unlink(c(tmp_db, tmp_gbk)), add = TRUE)
+
+  pool <- get_db_pool(db_path = tmp_db)
+  on.exit(pool::poolClose(pool), add = TRUE)
+
+  # Insert test phage
+  phage_df <- data.frame(
+    phage_id = "phage_hier",
+    run_id = NA_character_,
+    accession = "PH_HIER_01",
+    organism = "Hierarchical Phage Test",
+    length_bp = 1000L,
+    gc_content = 0.5,
+    topology = "circular",
+    source_type = "phantom",
+    source_file = "test.gbk",
+    stringsAsFactors = FALSE
+  )
+
+  # Insert 4 CDS features testing each tier of evidence hierarchy:
+  # CDS 1: Has user-curated annotation (Tier 1) -> must override automated calls
+  # CDS 2: Pharokka says 'hypothetical protein', Phold has high-confidence (evalue 1e-6) (Tier 2) -> Phold wins
+  # CDS 3: Pharokka has valid annotation (evalue 1e-8) and Phold has hit (Tier 3) -> Pharokka wins
+  # CDS 4: Pharokka/Phold absent, Phynteny predicted (Tier 4) -> Phynteny wins
+  features_df <- data.frame(
+    phage_id = "phage_hier",
+    locus_tag = c("CDS_TIER1", "CDS_TIER2", "CDS_TIER3", "CDS_TIER4"),
+    feature_type = c("CDS", "CDS", "CDS", "CDS"),
+    start_pos = c(0L, 200L, 500L, 800L),
+    end_pos = c(150L, 450L, 750L, 950L),
+    strand = c(1L, -1L, 1L, -1L),
+    is_partial = c(0L, 0L, 0L, 0L),
+    nt_seq = c(paste(rep("ATG", 50), collapse = ""),
+               paste(rep("CTA", 83), collapse = ""),
+               paste(rep("GCG", 83), collapse = ""),
+               paste(rep("TAT", 50), collapse = "")),
+    aa_seq = c("MKLLV", "MTAIL", "MPORT", "MLYSN"),
+    gene_symbol = c("curG", "pholdG", "pharG", "phynG"),
+    stringsAsFactors = FALSE
+  )
+
+  db_insert_phage_transaction(pool, phage_df = phage_df, features_df = features_df)
+
+  # Get feature IDs
+  con <- pool::poolCheckout(pool)
+  f_map <- DBI::dbGetQuery(con, "SELECT feature_id, locus_tag FROM features WHERE phage_id = 'phage_hier'")
+
+  # Create annotations table entries
+  annots <- data.frame(
+    feature_id = c(
+      # CDS 1 (Tier 1 curated vs pharokka)
+      f_map$feature_id[f_map$locus_tag == "CDS_TIER1"],
+      f_map$feature_id[f_map$locus_tag == "CDS_TIER1"],
+      # CDS 2 (Tier 2 phold overrides hypothetical pharokka)
+      f_map$feature_id[f_map$locus_tag == "CDS_TIER2"],
+      f_map$feature_id[f_map$locus_tag == "CDS_TIER2"],
+      # CDS 3 (Tier 3 pharokka wins over phold when pharokka is specific)
+      f_map$feature_id[f_map$locus_tag == "CDS_TIER3"],
+      f_map$feature_id[f_map$locus_tag == "CDS_TIER3"],
+      # CDS 4 (Tier 4 phynteny prediction)
+      f_map$feature_id[f_map$locus_tag == "CDS_TIER4"]
+    ),
+    tool_source = c(
+      "curated", "pharokka",
+      "pharokka", "phold",
+      "pharokka", "phold",
+      "phynteny"
+    ),
+    product = c(
+      "manually curated tail fiber", "automated pharokka call",
+      "hypothetical protein", "structural baseplate wedge",
+      "major capsid protein", "structural capsid like protein",
+      "predicted endolysin"
+    ),
+    phrog_id = c(
+      "phrog_10", "phrog_99",
+      NA_character_, "phrog_50",
+      "phrog_1", "phrog_2",
+      "phrog_30"
+    ),
+    phrog_category = c(
+      "tail", "tail",
+      "unknown function", "tail",
+      "head and packaging", "head and packaging",
+      "lysis"
+    ),
+    evalue = c(
+      NA_real_, 1e-10,
+      NA_real_, 1e-08,
+      1e-15, 1e-05,
+      NA_real_
+    ),
+    bitscore = c(
+      NA_real_, 100.0,
+      NA_real_, 85.0,
+      150.0, 70.0,
+      NA_real_
+    ),
+    confidence_score = c(
+      1.0, 0.9,
+      0.1, 0.85,
+      0.95, 0.75,
+      0.80
+    ),
+    is_primary = c(
+      1L, 0L,
+      1L, 0L,
+      1L, 0L,
+      1L
+    ),
+    stringsAsFactors = FALSE
+  )
+  DBI::dbAppendTable(con, "annotations", annots)
+  pool::poolReturn(con)
+
+  # Test export_phage_to_genbank
+  gbk_text <- export_phage_to_genbank(pool, phage_id = "phage_hier", output_file = tmp_gbk)
+  testthat::expect_true(file.exists(tmp_gbk))
+
+  lines <- readLines(tmp_gbk)
+
+  # 1. Structural GenBank Header Validation
+  testthat::expect_true(any(grepl("^LOCUS\\s+PH_HIER_01\\s+1000 bp\\s+DNA\\s+circular\\s+BCT", lines)))
+  testthat::expect_true(any(grepl("^DEFINITION\\s+Hierarchical Phage Test, complete genome.", lines)))
+  testthat::expect_true(any(grepl("^ACCESSION\\s+PH_HIER_01", lines)))
+  testthat::expect_true(any(grepl("^VERSION\\s+PH_HIER_01", lines)))
+  testthat::expect_true(any(grepl("^KEYWORDS\\s+\\.", lines)))
+  testthat::expect_true(any(grepl("^SOURCE\\s+Hierarchical Phage Test", lines)))
+  testthat::expect_true(any(grepl("^\\s*ORGANISM\\s+Hierarchical Phage Test", lines)))
+  testthat::expect_true(any(grepl("^FEATURES\\s+Location/Qualifiers", lines)))
+  testthat::expect_true(any(grepl("^ORIGIN", lines)))
+  testthat::expect_true(any(grepl("^//", lines)))
+
+  # 2. Qualifier Formatting Validation
+  testthat::expect_true(any(grepl("/transl_table=11", lines)))
+  testthat::expect_true(any(grepl("/locus_tag=\"CDS_TIER1\"", lines)))
+  testthat::expect_true(any(grepl("/translation=\"MKLLV\"", lines)))
+  testthat::expect_true(any(grepl("complement\\(201\\.\\.450\\)", lines)))
+
+  # 3. Evidence Prioritization Validation
+  # CDS 1: Curated must win
+  testthat::expect_true(any(grepl('/product="manually curated tail fiber"', lines)))
+  testthat::expect_false(any(grepl('/product="automated pharokka call"', lines)))
+  testthat::expect_true(any(grepl('/inference="COORDINATES:curated annotation"', lines)))
+
+  # CDS 2: Phold must win over hypothetical protein
+  testthat::expect_true(any(grepl('/product="structural baseplate wedge"', lines)))
+  testthat::expect_true(any(grepl('/inference="protein motif:Phold:evalue:1e-08"', lines)))
+
+  # CDS 3: Pharokka must win since not hypothetical
+  testthat::expect_true(any(grepl('/product="major capsid protein"', lines)))
+  testthat::expect_false(any(grepl('/product="structural capsid like protein"', lines)))
+  testthat::expect_true(any(grepl('/inference="ab initio prediction:Pharokka:evalue:1e-15"', lines)))
+
+  # CDS 4: Phynteny must win
+  testthat::expect_true(any(grepl('/product="predicted endolysin"', lines)))
+  testthat::expect_true(any(grepl('/inference="ab initio prediction:Phynteny:confidence:0.80"', lines)))
+
+  # 4. Clean Round-Trip Parse Check with parse_genbank_record
+  parsed <- parse_genbank_record(tmp_gbk, source_type = "genbank")
+  testthat::expect_equal(parsed$phage$phage_id, "PH_HIER_01")
+  testthat::expect_equal(parsed$phage$length_bp, 1000L)
+  testthat::expect_equal(parsed$phage$topology, "circular")
+  testthat::expect_equal(nrow(parsed$features), 4)
+  testthat::expect_true(all(c("CDS_TIER1", "CDS_TIER2", "CDS_TIER3", "CDS_TIER4") %in% parsed$features$locus_tag))
+})
