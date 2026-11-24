@@ -5,14 +5,9 @@ ui <- bslib::page_navbar(
   id = "navbar_id",
   title = shiny::div(
     class = "d-flex align-items-center gap-2",
-    shiny::div(
-      class = "brand-badge",
-      shiny::icon("dna")
-    ),
-    shiny::tags$span(class = "brand-title", "PHAROS"),
-    shiny::tags$span(class = "brand-tag", "PHANTOM HUB")
+    shiny::tags$span(class = "brand-title", "PHAROS")
   ),
-  window_title = "Pharos | PHANTOM Phage Genomics Hub",
+  window_title = "Pharos | Phage Genomics Hub",
   theme = bslib::bs_theme(
     version = 5,
     bg = "#f8fafc",
@@ -50,7 +45,6 @@ ui <- bslib::page_navbar(
   ),
   bslib::nav_panel(
     title = "Phage Catalog",
-    icon = shiny::icon("database"),
     shiny::tags$div(
       class = "pharos-shell-container",
       mod_browser_ui("browser_ui")
@@ -58,7 +52,6 @@ ui <- bslib::page_navbar(
   ),
   bslib::nav_panel(
     title = "Genome Visualizer",
-    icon = shiny::icon("dna"),
     shiny::tags$div(
       class = "pharos-shell-container",
       mod_genome_viz_ui("genome_viz_ui")
@@ -66,7 +59,6 @@ ui <- bslib::page_navbar(
   ),
   bslib::nav_panel(
     title = "Comparative Hub",
-    icon = shiny::icon("project-diagram"),
     shiny::tags$div(
       class = "pharos-shell-container",
       mod_comparative_ui("comparative_ui")
@@ -74,7 +66,6 @@ ui <- bslib::page_navbar(
   ),
   bslib::nav_panel(
     title = "Data Ingestion",
-    icon = shiny::icon("cloud-arrow-up"),
     shiny::tags$div(
       class = "pharos-shell-container",
       mod_ingest_ui("ingest_ui")
@@ -82,19 +73,9 @@ ui <- bslib::page_navbar(
   ),
   bslib::nav_panel(
     title = "Batch Export",
-    icon = shiny::icon("download"),
     shiny::tags$div(
       class = "pharos-shell-container",
       mod_export_ui("export_ui")
-    )
-  ),
-  bslib::nav_spacer(),
-  bslib::nav_item(
-    shiny::tags$div(
-      class = "nav-status-badge d-none d-lg-inline-flex",
-      shiny::tags$span(class = "status-dot"),
-      shiny::tags$span("SQLite WAL Active"),
-      shiny::tags$span(class = "text-muted ms-1", "| v0.1.0")
     )
   )
 )

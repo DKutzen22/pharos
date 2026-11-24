@@ -12,7 +12,7 @@ mod_ingest_ui <- function(id) {
     shiny::div(
       class = "page-hero-card d-flex justify-content-between align-items-center flex-wrap gap-3",
       shiny::div(
-        shiny::h2(class = "hero-title", shiny::icon("cloud-arrow-up", class = "me-2 text-primary"), "Data Ingestion Pipeline"),
+        shiny::h2(class = "hero-title", "Data Ingestion Pipeline"),
         shiny::p(class = "hero-subtitle", "Import raw GenBank files, multi-isolate PHANTOM Snakemake pipelines, or live NCBI Entrez records.")
       )
     ),
@@ -23,7 +23,6 @@ mod_ingest_ui <- function(id) {
       bslib::card_header(
         shiny::div(
           class = "card-header-title",
-          shiny::icon("layer-group", class = "text-primary"),
           shiny::tags$span("Ingestion Sources & Channels")
         )
       ),
@@ -46,7 +45,6 @@ mod_ingest_ui <- function(id) {
                 shiny::actionButton(
                   ns("btn_upload_gbk"),
                   "Ingest GenBank File",
-                  icon = shiny::icon("upload"),
                   class = "btn-primary"
                 )
               )
@@ -68,7 +66,6 @@ mod_ingest_ui <- function(id) {
                 shiny::actionButton(
                   ns("btn_import_phantom"),
                   "Import Pipeline Annotations",
-                  icon = shiny::icon("diagram-project"),
                   class = "btn-primary"
                 )
               )
@@ -99,7 +96,6 @@ mod_ingest_ui <- function(id) {
                 shiny::actionButton(
                   ns("btn_fetch_ncbi"),
                   "Fetch & Ingest from NCBI",
-                  icon = shiny::icon("cloud-arrow-down"),
                   class = "btn-success"
                 )
               )
@@ -207,10 +203,8 @@ mod_ingest_server <- function(id, pool) {
     output$ingest_status <- shiny::renderUI({
       msg <- status_msg()
       if (is.null(msg)) return(NULL)
-      icon_name <- if (msg$type == "success") "circle-check" else "circle-exclamation"
       shiny::tags$div(
         class = paste0("alert alert-", msg$type, " mt-3 d-flex align-items-center gap-2"),
-        shiny::icon(icon_name),
         shiny::tags$span(msg$text)
       )
     })

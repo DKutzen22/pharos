@@ -24,14 +24,13 @@ mod_browser_ui <- function(id) {
         shiny::div(
           class = "page-hero-card d-flex justify-content-between align-items-center flex-wrap gap-3",
           shiny::div(
-            shiny::h2(class = "hero-title", shiny::icon("viruses", class = "me-2 text-primary"), "Bacteriophage Catalog"),
+            shiny::h2(class = "hero-title", "Bacteriophage Catalog"),
             shiny::p(class = "hero-subtitle", "Explore, search, and drill down into annotated phage genomes, coding sequences, and safety alerts.")
           ),
           shiny::div(
             shiny::actionButton(
               ns("btn_open_drilldown"),
               "Open Features Drill-Down",
-              icon = shiny::icon("arrow-right"),
               class = "btn-primary"
             )
           )
@@ -44,7 +43,6 @@ mod_browser_ui <- function(id) {
           bslib::card_header(
             shiny::div(
               class = "card-header-title",
-              shiny::icon("filter", class = "text-primary"),
               shiny::tags$span("Filter & Query Parameters")
             )
           ),
@@ -85,7 +83,6 @@ mod_browser_ui <- function(id) {
                 shiny::actionButton(
                   ns("reset_filters"),
                   "Reset Filters",
-                  icon = shiny::icon("rotate-left"),
                   class = "btn-outline-secondary w-100"
                 )
               )
@@ -100,7 +97,6 @@ mod_browser_ui <- function(id) {
               class = "d-flex justify-content-between align-items-center w-100",
               shiny::div(
                 class = "card-header-title",
-                shiny::icon("table-list", class = "text-primary"),
                 shiny::tags$span("Phage Isolates Repository"),
                 shiny::tags$small(class = "text-muted ms-2 fw-normal", "(Click a row to select isolate)")
               ),
@@ -137,7 +133,6 @@ mod_browser_ui <- function(id) {
                 shiny::actionButton(
                   ns("btn_back_to_catalog"),
                   "Back to Catalog",
-                  icon = shiny::icon("arrow-left"),
                   class = "btn-outline-secondary"
                 ),
                 shiny::uiOutput(ns("phage_detail_header"))
@@ -147,7 +142,6 @@ mod_browser_ui <- function(id) {
                 shiny::actionButton(
                   ns("btn_jump_to_viz"),
                   "Explore in Genome Visualizer",
-                  icon = shiny::icon("chart-line"),
                   class = "btn-primary"
                 )
               )
@@ -162,7 +156,6 @@ mod_browser_ui <- function(id) {
           bslib::card_header(
             shiny::div(
               class = "card-header-title",
-              shiny::icon("sliders", class = "text-primary"),
               shiny::tags$span("Feature Query Filters")
             )
           ),
@@ -218,7 +211,6 @@ mod_browser_ui <- function(id) {
               class = "d-flex justify-content-between align-items-center w-100",
               shiny::div(
                 class = "card-header-title",
-                shiny::icon("list-check", class = "text-primary"),
                 shiny::tags$span("Detailed CDS & Structural Features Table")
               ),
               shiny::uiOutput(ns("features_row_counter"))
@@ -379,7 +371,6 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL) {
       shiny::tags$div(
         shiny::tags$h4(
           class = "mb-1 text-primary fw-bold d-flex align-items-center gap-2",
-          shiny::icon("dna"),
           phage_row$phage_id,
           shiny::tags$span(class = "text-muted fs-6 fw-normal ms-2", phage_row$organism)
         ),
@@ -507,7 +498,6 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL) {
             class = "d-flex justify-content-between align-items-center w-100",
             shiny::div(
               class = "card-header-title",
-              shiny::icon("code", class = "text-primary"),
               shiny::tags$span("Sequence Inspector: ", shiny::tags$strong(feat$locus_tag))
             ),
             shiny::tags$span(class = "badge badge-soft-neutral", paste(feat$product))

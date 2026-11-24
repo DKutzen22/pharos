@@ -12,7 +12,7 @@ mod_comparative_ui <- function(id) {
     shiny::div(
       class = "page-hero-card d-flex justify-content-between align-items-center flex-wrap gap-3",
       shiny::div(
-        shiny::h2(class = "hero-title", shiny::icon("project-diagram", class = "me-2 text-primary"), "Comparative Genomics Hub"),
+        shiny::h2(class = "hero-title", "Comparative Genomics Hub"),
         shiny::p(class = "hero-subtitle", "Compare gene family conservation (Phams) and synteny conservation alignments across phage cohorts.")
       )
     ),
@@ -21,7 +21,6 @@ mod_comparative_ui <- function(id) {
       sidebar = bslib::sidebar(
         title = shiny::div(
           class = "d-flex align-items-center gap-2",
-          shiny::icon("sliders", class = "text-primary"),
           shiny::tags$span("Comparative Controls")
         ),
         shiny::div(
@@ -48,7 +47,6 @@ mod_comparative_ui <- function(id) {
         shiny::actionButton(
           ns("btn_compare"),
           "Run Comparison",
-          icon = shiny::icon("bolt"),
           class = "btn-primary w-100"
         )
       ),
@@ -59,7 +57,6 @@ mod_comparative_ui <- function(id) {
         bslib::card_header(
           shiny::div(
             class = "card-header-title",
-            shiny::icon("chart-area", class = "text-primary"),
             shiny::tags$span("Comparative Analysis Output")
           )
         ),

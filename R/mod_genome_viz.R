@@ -18,12 +18,12 @@ mod_genome_viz_ui <- function(id) {
     shiny::div(
       class = "page-hero-card d-flex justify-content-between align-items-center flex-wrap gap-3",
       shiny::div(
-        shiny::h2(class = "hero-title", shiny::icon("dna", class = "me-2 text-primary"), "Interactive Genome Visualizer"),
+        shiny::h2(class = "hero-title", "Interactive Genome Visualizer"),
         shiny::p(class = "hero-subtitle", "Explore linear & circular CDS organization, PHROG functional tracks, safety alerts, and sliding GC statistics via Gosling.js.")
       ),
       shiny::div(
         class = "d-flex align-items-center gap-2",
-        shiny::tags$span(class = "badge badge-soft-primary", shiny::icon("bolt"), " Gosling GPU Engine")
+        shiny::tags$span(class = "badge badge-soft-primary", "Gosling GPU Engine")
       )
     ),
 
@@ -31,7 +31,6 @@ mod_genome_viz_ui <- function(id) {
       sidebar = bslib::sidebar(
         title = shiny::div(
           class = "d-flex align-items-center gap-2",
-          shiny::icon("sliders", class = "text-primary"),
           shiny::tags$span("Track Controls")
         ),
         shiny::div(
@@ -99,11 +98,10 @@ mod_genome_viz_ui <- function(id) {
             class = "d-flex justify-content-between align-items-center w-100",
             shiny::div(
               class = "card-header-title",
-              shiny::icon("chart-gantt", class = "text-primary"),
               shiny::tags$span("Phage Genome Tracks"),
               shiny::tags$small(class = "text-muted ms-2 fw-normal", "(Synchronized pan, zoom, & tooltips)")
             ),
-            shiny::tags$span(class = "badge badge-soft-info", shiny::icon("circle-info"), " Hover over features for annotations")
+            shiny::tags$span(class = "badge badge-soft-info", "Hover over features for annotations")
           )
         ),
         bslib::card_body(
@@ -140,7 +138,6 @@ mod_genome_viz_ui <- function(id) {
           bslib::card_header(
             shiny::div(
               class = "card-header-title",
-              shiny::icon("chart-line", class = "text-primary"),
               shiny::tags$span("Sliding-Window GC Content Track (%)")
             )
           ),
@@ -162,7 +159,6 @@ mod_genome_viz_ui <- function(id) {
           bslib::card_header(
             shiny::div(
               class = "card-header-title",
-              shiny::icon("wave-square", class = "text-primary"),
               shiny::tags$span("Sliding-Window GC Skew Track (G-C)/(G+C)")
             )
           ),
@@ -292,7 +288,6 @@ mod_genome_viz_server <- function(id, pool, selected_phage_id) {
             class = "text-center py-4",
             shiny::div(
               class = "text-muted d-flex align-items-center justify-content-center gap-2",
-              shiny::icon("circle-info", class = "text-primary"),
               shiny::tags$span("Hover over Gosling tracks or click any gene arrow on the linear map above to inspect functional annotations, coordinates, and safety flags.")
             )
           )
@@ -308,7 +303,6 @@ mod_genome_viz_server <- function(id, pool, selected_phage_id) {
             class = "d-flex justify-content-between align-items-center w-100",
             shiny::div(
               class = "card-header-title",
-              shiny::icon("tag", class = "text-primary"),
               shiny::tags$span(
                 "Feature Inspector: ",
                 shiny::tags$code(class = "text-primary fw-bold", f$locus_tag),
@@ -335,7 +329,7 @@ mod_genome_viz_server <- function(id, pool, selected_phage_id) {
                 if (!is.na(f$flag_type) && nzchar(f$flag_type)) {
                   shiny::tags$span(class = "badge badge-soft-danger", paste("ALERT:", toupper(f$flag_type), paste0("(", f$safety_severity, ")")))
                 } else {
-                  shiny::tags$span(class = "badge badge-soft-success", shiny::icon("check"), " Clear (No Flags)")
+                  shiny::tags$span(class = "badge badge-soft-success", "Clear (No Flags)")
                 }
               )
             )
