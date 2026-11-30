@@ -21,8 +21,18 @@ read_phantom_config <- function(config_path = NULL) {
     parse_simple_yaml(config_path)
   }
 
-  # Ensure settings section exists with defaults filled in
+  # Ensure threads and settings sections exist with defaults filled in
   defaults <- get_default_phantom_settings()
+  if (is.null(cfg$threads)) {
+    cfg$threads <- defaults$threads
+  } else {
+    for (k in names(defaults$threads)) {
+      if (is.null(cfg$threads[[k]])) {
+        cfg$threads[[k]] <- defaults$threads[[k]]
+      }
+    }
+  }
+
   if (is.null(cfg$settings)) {
     cfg$settings <- defaults$settings
   } else {
@@ -52,7 +62,13 @@ write_phantom_config_settings <- function(settings_list, config_path = NULL) {
   config_path <- resolve_phantom_config_path(config_path)
 
   current_cfg <- read_phantom_config(config_path)
-  current_cfg$settings <- settings_list
+  if (is.null(current_cfg$settings)) {
+    current_cfg$settings <- list()
+  }
+  # Merge updated sections so unedited sections (e.g. genemarks) are preserved
+  for (sec in names(settings_list)) {
+    current_cfg$settings[[sec]] <- settings_list[[sec]]
+  }
 
   if (requireNamespace("yaml", quietly = TRUE)) {
     yaml::write_yaml(current_cfg, config_path)
@@ -99,9 +115,14 @@ get_default_phantom_settings <- function() {
       defense_finder = 4L,
       checkv = 4L,
       viral_verify = 2L,
+      genemarks = 2L,
       mashtree = 2L
     ),
     settings = list(
+      genemarks = list(
+        enabled = FALSE,
+        mode = "gms2"
+      ),
       pharokka = list(
         gene_predictor = "phanotate",
         genetic_code = 11L,
@@ -151,6 +172,9 @@ parse_simple_yaml <- function(filepath) {
 #' @param filepath Target filepath.
 write_simple_phantom_config <- function(cfg, filepath) {
   s <- cfg$settings
+  t_gms <- if (is.null(cfg$threads$genemarks)) 2L else as.integer(cfg$threads$genemarks)
+  gms_enabled <- if (is.null(s$genemarks$enabled)) FALSE else isTRUE(s$genemarks$enabled)
+  gms_mode <- if (is.null(s$genemarks$mode)) "gms2" else as.character(s$genemarks$mode)
   lines <- c(
     "threads:",
     "  pharokka: 4",
@@ -159,6 +183,7 @@ write_simple_phantom_config <- function(cfg, filepath) {
     "  defense_finder: 4",
     "  checkv: 4",
     "  viral_verify: 2",
+    sprintf("  genemarks: %d", t_gms),
     "  mashtree: 2",
     "",
     "directories:",
@@ -176,6 +201,9 @@ write_simple_phantom_config <- function(cfg, filepath) {
     '  viral_verify: "workflow/databases/viral_verify/nbc_hmms.hmm.gz"',
     "",
     "settings:",
+    "  genemarks:",
+    sprintf("    enabled: %s", tolower(as.character(gms_enabled))),
+    sprintf('    mode: "%s"', gms_mode),
     "  pharokka:",
     sprintf('    gene_predictor: "%s"', s$pharokka$gene_predictor),
     sprintf("    genetic_code: %d", as.integer(s$pharokka$genetic_code)),

@@ -3,86 +3,115 @@
 #' @description
 #' Provides non-blocking execution management for upstream PHANTOM bioinformatics
 #' pipelines from within Pharos using `processx`. Handles input FASTA/FASTQ staging,
-#' log polling, milestone progress detection, and post-run database ingestion.
+#' log polling, milestone progress detection, structured events, and post-run database ingestion.
 #'
-#' @param isolate_id Sanitized phage identifier (e.g. 'Lambda_2026').
-#' @param input_file_path Path to uploaded temporary FASTA or FASTQ file.
-#' @param phantom_root Path to PHANTOM repository root (default searches relative to workspace).
-#' @param cores Number of CPU threads/cores for Snakemake (default: 4).
+#' @param isolate_id Phage identifier string.
+#' @param input_file_path Path to uploaded FASTA file.
+#' @param phantom_root Path to PHANTOM repository root (optional).
+#' @param settings_override Optional list of tuned parameters from UI.
+#' @param output_root Base directory for run results (defaults to temp or workspace runs).
+#' @param cores Number of CPU threads/cores (default: 4).
+#' @param device Acceleration device: 'auto', 'cpu', or 'cuda' (default: 'auto').
 #' @param executor Execution target: 'local', 'slurm', or 'k8s' (default: 'local').
-#' @param program Target pipeline tool: 'phold_phynteny', 'pharokka', 'phold', or 'phynteny'.
-#' @return A list representing the active job handle.
+#' @param program Target pipeline tool: 'all', 'phold_phynteny', 'pharokka', 'phold', or 'phynteny'.
+#' @return Job handle object with active process.
 #' @export
 start_phantom_job <- function(isolate_id,
                               input_file_path,
                               phantom_root = NULL,
+                              settings_override = NULL,
+                              output_root = NULL,
                               cores = 4,
+                              device = "auto",
                               executor = c("local", "slurm", "k8s"),
-                              program = c("phold_phynteny", "pharokka", "phold", "phynteny")) {
+                              program = c("all", "phold_phynteny", "pharokka", "phold", "phynteny")) {
   executor <- match.arg(executor)
   program <- match.arg(program)
+  clean_id <- gsub("[^A-Za-z0-9_-]", "_", isolate_id)
+  if (!nzchar(clean_id)) clean_id <- paste0("phage_", format(Sys.time(), "%Y%m%d_%H%M%S"))
 
   # 1. Resolve PHANTOM root directory
   if (is.null(phantom_root) || phantom_root == "") {
     candidates <- c(
+      file.path(Sys.getenv("HOME"), "projects", "phage", "phantom"),
       here::here("..", "phantom"),
-      here::here("phantom"),
-      file.path(Sys.getenv("HOME"), "projects", "phage", "phantom")
+      here::here("phantom")
     )
     found <- candidates[dir.exists(candidates)]
     phantom_root <- if (length(found) > 0) normalizePath(found[1], mustWork = TRUE) else candidates[1]
   }
 
-  if (!dir.exists(phantom_root)) {
-    stop("PHANTOM root directory not found at: ", phantom_root)
+  # 2. Resolve run directory
+  if (is.null(output_root) || !nzchar(output_root)) {
+    runs_candidate <- file.path(Sys.getenv("HOME"), "projects", "phage", "runs")
+    if (!dir.exists(runs_candidate)) {
+      runs_candidate <- file.path(phantom_root, "Output")
+    }
+    output_root <- runs_candidate
   }
+  run_dir <- file.path(output_root, clean_id)
+  if (!dir.exists(run_dir)) dir.create(run_dir, recursive = TRUE)
 
-  # 2. Sanitize isolate_id
-  clean_id <- gsub("[^A-Za-z0-9_-]", "_", isolate_id)
-  if (!nzchar(clean_id)) clean_id <- paste0("phage_", format(Sys.time(), "%Y%m%d_%H%M%S"))
-
-  # 3. Stage input into phantom/Input/
-  input_dir <- file.path(phantom_root, "Input")
-  if (!dir.exists(input_dir)) dir.create(input_dir, recursive = TRUE)
-  staged_fasta <- file.path(input_dir, paste0(clean_id, ".fasta"))
-
+  # 3. Stage FASTA cleanly into isolated run directory
+  staged_fasta <- file.path(run_dir, paste0(clean_id, ".fasta"))
   file.copy(input_file_path, staged_fasta, overwrite = TRUE)
 
-  # 4. Prepare logging directory
-  log_dir <- file.path(phantom_root, "workflow", "logs", "phantom_run")
-  if (!dir.exists(log_dir)) dir.create(log_dir, recursive = TRUE)
-  timestamp <- format(Sys.time(), "%Y%m%d_%H%M%S")
-  log_file <- file.path(log_dir, paste0("job_", clean_id, "_", timestamp, ".log"))
+  # 4. Generate isolated run_config.json
+  config_file <- file.path(run_dir, "run_config.json")
+  run_config <- list(
+    sample_ids = list(clean_id),
+    directories = list(
+      input_dir = run_dir,
+      output_dir = run_dir,
+      logs_dir = file.path(run_dir, "logs"),
+      environments_dir = file.path(phantom_root, "workflow", "envs")
+    ),
+    threads = list(
+      pharokka = as.integer(cores),
+      phold = as.integer(cores),
+      phynteny = as.integer(cores),
+      defense_finder = as.integer(cores),
+      checkv = as.integer(cores),
+      viral_verify = as.integer(cores)
+    ),
+    device = device,
+    target_program = if (program == "phold_phynteny") "all" else program,
+    settings = if (!is.null(settings_override)) settings_override else list()
+  )
+  jsonlite::write_json(run_config, config_file, auto_unbox = TRUE, pretty = TRUE)
 
-  # 5. Resolve CLI or python module invocation
-  cli_script <- file.path(phantom_root, "UI", "cli.py")
-  snakefile <- file.path(phantom_root, "workflow", "Snakefile")
-
-  # Build execution command
-  args <- character(0)
-  executable <- Sys.which("phantom")
-  if (nzchar(executable)) {
-    args <- c("-i", clean_id, "--cores", as.character(cores), "-e", executor)
-    if (program == "pharokka") args <- c(args, "--pharokka")
-    if (program == "phold") args <- c(args, "--phold")
-    if (program == "phynteny") args <- c(args, "--phynteny")
-  } else if (file.exists(cli_script)) {
-    py_exec <- Sys.which("python3")
-    if (!nzchar(py_exec)) py_exec <- Sys.which("python")
-    if (!nzchar(py_exec)) py_exec <- "python"
-    executable <- py_exec
-    args <- c(cli_script, "-i", clean_id, "--cores", as.character(cores), "-e", executor)
-    if (program == "pharokka") args <- c(args, "--pharokka")
-    if (program == "phold") args <- c(args, "--phold")
-    if (program == "phynteny") args <- c(args, "--phynteny")
-  } else {
-    executable <- Sys.which("snakemake")
-    if (!nzchar(executable)) executable <- "snakemake"
-    target_out <- file.path("Output", clean_id, program)
-    args <- c("-s", snakefile, "--cores", as.character(cores), target_out)
+  # 5. Build execution command using modern CLI flags
+  log_file <- file.path(run_dir, "phantom_execution.log")
+  args <- c(
+    "-i", staged_fasta,
+    "-o", run_dir,
+    "-c", config_file,
+    "-t", as.character(cores),
+    "-d", device,
+    "-e", executor,
+    "--quiet"
+  )
+  if (program != "all" && program != "phold_phynteny") {
+    args <- c(args, "-p", program)
   }
 
-  # 6. Spawn asynchronous background process
+  cli_path <- Sys.which("phantom")
+  if (!nzchar(cli_path)) {
+    # Check conda env
+    conda_phantom <- file.path(Sys.getenv("HOME"), "miniconda3", "envs", "snakemake", "bin", "phantom")
+    if (file.exists(conda_phantom)) {
+      executable <- conda_phantom
+    } else {
+      py_exec <- Sys.which("python3")
+      if (!nzchar(py_exec)) py_exec <- "python"
+      executable <- py_exec
+      args <- c("-m", "phantom.UI.cli", args)
+    }
+  } else {
+    executable <- cli_path
+  }
+
+  # 6. Spawn with full process tree tracking
   proc <- tryCatch({
     processx::process$new(
       command = executable,
@@ -90,10 +119,9 @@ start_phantom_job <- function(isolate_id,
       wd = phantom_root,
       stdout = log_file,
       stderr = "2>&1",
-      cleanup = FALSE
+      cleanup_tree = TRUE # Guarantees cancellation of child processes
     )
   }, error = function(e) {
-    # Fallback simulation or error wrapper if processx fails
     list(
       is_alive = function() FALSE,
       get_exit_status = function() 1L,
@@ -101,25 +129,29 @@ start_phantom_job <- function(isolate_id,
     )
   })
 
-  job_handle <- list(
-    job_id = paste0("job_", clean_id, "_", timestamp),
+  list(
+    job_id = paste0("job_", clean_id, "_", format(Sys.time(), "%Y%m%d_%H%M%S")),
     isolate_id = clean_id,
     process = proc,
+    run_dir = run_dir,
+    output_dir = run_dir,
+    staged_fasta = staged_fasta,
     log_file = log_file,
-    output_dir = file.path(phantom_root, "Output", clean_id),
+    events_file = file.path(run_dir, "events.jsonl"),
+    manifest_file = file.path(run_dir, "pharos_manifest.json"),
     phantom_root = phantom_root,
     program = program,
     started_at = Sys.time(),
-    status = "running"
+    status = "running",
+    progress = 0.0,
+    current_stage = "Initializing"
   )
-
-  job_handle
 }
 
 #' Poll Status of an Active PHANTOM Job
 #'
 #' @param job_handle Job handle created by `start_phantom_job`.
-#' @return An updated list with status: 'running', 'completed', or 'failed'.
+#' @return An updated list with status: 'running', 'completed', or 'failed', progress, and stage.
 #' @export
 poll_phantom_job <- function(job_handle) {
   if (is.null(job_handle)) return(NULL)
@@ -135,24 +167,50 @@ poll_phantom_job <- function(job_handle) {
     return(job_handle)
   }
 
-  # If proc is a processx object
+  is_alive <- FALSE
+  exit_status <- NULL
+
   if (inherits(proc, "process")) {
-    alive <- proc$is_alive()
-    if (alive) {
-      job_handle$status <- "running"
-    } else {
-      exit_code <- proc$get_exit_status()
-      job_handle$exit_code <- exit_code
-      job_handle$status <- if (!is.null(exit_code) && exit_code == 0) "completed" else "failed"
-    }
+    is_alive <- proc$is_alive()
+    if (!is_alive) exit_status <- proc$get_exit_status()
   } else if (is.list(proc) && !is.null(proc$is_alive)) {
-    if (proc$is_alive()) {
-      job_handle$status <- "running"
-    } else {
-      job_handle$status <- if (identical(proc$get_exit_status(), 0L)) "completed" else "failed"
+    is_alive <- proc$is_alive()
+    if (!is_alive) exit_status <- proc$get_exit_status()
+  }
+
+  # Read structured events if file exists
+  events_file <- if (!is.null(job_handle$events_file)) job_handle$events_file else file.path(job_handle$run_dir, "events.jsonl")
+  latest_progress <- if (!is.null(job_handle$progress)) job_handle$progress else 0.0
+  current_rule <- if (!is.null(job_handle$current_stage)) job_handle$current_stage else "Initializing"
+
+  if (file.exists(events_file)) {
+    lines <- tryCatch(readLines(events_file, warn = FALSE), error = function(e) character(0))
+    if (length(lines) > 0) {
+      parsed <- lapply(lines[nzchar(lines)], function(x) tryCatch(jsonlite::fromJSON(x), error = function(e) NULL))
+      valid_events <- Filter(Negate(is.null), parsed)
+      if (length(valid_events) > 0) {
+        last_ev <- valid_events[[length(valid_events)]]
+        if (!is.null(last_ev$progress)) latest_progress <- as.numeric(last_ev$progress)
+        if (!is.null(last_ev$rule)) {
+          st <- if (!is.null(last_ev$status)) last_ev$status else ""
+          current_rule <- paste0(last_ev$rule, " (", st, ")")
+        }
+      }
     }
   }
 
+  status <- if (is_alive) {
+    "running"
+  } else if (!is.null(exit_status) && exit_status == 0L) {
+    "completed"
+  } else {
+    "failed"
+  }
+
+  job_handle$status <- status
+  job_handle$progress <- latest_progress
+  job_handle$current_stage <- current_rule
+  job_handle$exit_status <- exit_status
   job_handle
 }
 
