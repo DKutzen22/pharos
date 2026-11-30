@@ -93,9 +93,12 @@ testthat::test_that("parse_blast_xml handles empty or invalid XML gracefully", {
   testthat::expect_equal(nrow(res_invalid), 0)
 })
 
-testthat::test_that("run_ncbi_blast handles empty sequence and mock fallback", {
+testthat::test_that("run_ncbi_blast handles empty sequence, database selection, and mock fallback", {
   empty_res <- run_ncbi_blast("")
   testthat::expect_equal(nrow(empty_res), 0)
+
+  empty_res_swissprot <- run_ncbi_blast("", database = "swissprot")
+  testthat::expect_equal(nrow(empty_res_swissprot), 0)
 
   # Mock fallback with mock_blast_results
   mock_res <- mock_blast_results("MKLLVLLLLAAFAVVAAPEEK", program = "blastp", max_hits = 5)

@@ -113,3 +113,80 @@ testthat::test_that("Multi-Tool Inspector UI handles empty and populated annotat
   blast_id <- ns("blast_results_container")
   testthat::expect_equal(blast_id, "test_genome_viz-blast_results_container")
 })
+
+testthat::test_that("mod_browser_server handles navigation between views and tabs", {
+  tmp_db <- tempfile(fileext = ".sqlite")
+  on.exit(unlink(tmp_db), add = TRUE)
+
+  pool <- get_db_pool(db_path = tmp_db)
+  on.exit(pool::poolClose(pool), add = TRUE)
+
+  phage_df <- data.frame(
+    phage_id = "phage_test_01",
+    run_id = NA_character_,
+    accession = "NC_000001.1",
+    organism = "Test Phage Alpha",
+    length_bp = 30000L,
+    gc_content = 0.50,
+    topology = "linear",
+    source_type = "phantom",
+    source_file = "alpha.gbk",
+    stringsAsFactors = FALSE
+  )
+
+  features_df <- data.frame(
+    phage_id = "phage_test_01",
+    locus_tag = c("ALPHA_0001", "ALPHA_0002"),
+    feature_type = c("CDS", "CDS"),
+    start_pos = c(100L, 1200L),
+    end_pos = c(1100L, 2000L),
+    strand = c(1L, -1L),
+    is_partial = c(0L, 0L),
+    nt_seq = c("ATGAAATTTTAA", "ATGCCCCCC"),
+    aa_seq = c("MKF*", "MP"),
+    gene_symbol = c("gp1", "gp2"),
+    stringsAsFactors = FALSE
+  )
+
+  db_insert_phage_transaction(
+    pool,
+    phage_df = phage_df,
+    features_df = features_df,
+    annotations_df = data.frame(),
+    safety_flags_df = data.frame()
+  )
+
+  shiny::testServer(mod_browser_server, args = list(id = "browser_test", pool = pool), {
+    session$setInputs(feat_search = "", feat_type_filter = "all", safety_filter = "all")
+
+    # 1. Check selected isolate defaults to first phage
+    testthat::expect_equal(selected_phage_id(), "phage_test_01")
+
+    # 2. Drill-down button
+    session$setInputs(btn_open_drilldown = 1)
+
+    # 3. Inspect protein button with fallback when no row is explicitly selected
+    session$setInputs(btn_inspect_selected_protein = 1)
+    testthat::expect_equal(current_selected_locus(), "ALPHA_0001")
+
+    # 4. Jump to Genome Map viz
+    session$setInputs(btn_jump_to_viz = 1)
+    nav_req <- nav_to_navbar()
+    testthat::expect_equal(nav_req$tab, "Genome Map")
+    testthat::expect_equal(nav_req$locus, "ALPHA_0001")
+
+    # 5. Cell clicked updates selected locus
+    session$setInputs(features_table_cell_clicked = list(row = 2, col = 0))
+    testthat::expect_equal(current_selected_locus(), "ALPHA_0002")
+
+    # 6. Jump to viz again reflects new locus
+    session$setInputs(btn_jump_to_viz = 2)
+    nav_req2 <- nav_to_navbar()
+    testthat::expect_equal(nav_req2$locus, "ALPHA_0002")
+
+    # 7. Test back buttons
+    session$setInputs(btn_back_to_catalog = 1)
+    session$setInputs(btn_inspector_back_to_features = 1)
+    session$setInputs(btn_inspector_back_to_catalog = 1)
+  })
+})

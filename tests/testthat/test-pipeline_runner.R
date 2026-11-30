@@ -1,3 +1,6 @@
+library(testthat)
+library(pharos)
+
 test_that("start_phantom_job creates valid job structure and staging", {
   tmp_fasta <- tempfile(fileext = ".fasta")
   writeLines(c(">test_phage_01", "ATGCGATCGATCGATC"), tmp_fasta)
@@ -13,12 +16,14 @@ test_that("start_phantom_job creates valid job structure and staging", {
 
   expect_true(is.list(job))
   expect_equal(job$isolate_id, "test_phage_01")
-  expect_true(file.exists(file.path(job$phantom_root, "Input", "test_phage_01.fasta")))
+  expect_true(file.exists(file.path(job$run_dir, paste0(job$isolate_id, ".fasta"))))
 
   unlink(tmp_fasta)
-  # Clean up staged test file
-  staged <- file.path(job$phantom_root, "Input", "test_phage_01.fasta")
-  if (file.exists(staged)) unlink(staged)
+  # Clean up staged test file and run directory
+  if (!is.null(job$staged_fasta) && file.exists(job$staged_fasta)) unlink(job$staged_fasta)
+  if (!is.null(job$run_dir) && dir.exists(job$run_dir)) unlink(job$run_dir, recursive = TRUE)
+  staged_legacy <- file.path(job$phantom_root, "Input", "test_phage_01.fasta")
+  if (file.exists(staged_legacy)) unlink(staged_legacy)
 })
 
 test_that("detect_pipeline_milestone parses milestone logs correctly", {

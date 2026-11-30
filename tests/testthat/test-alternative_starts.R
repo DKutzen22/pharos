@@ -83,6 +83,11 @@ testthat::test_that("find_alternative_starts identifies in-frame start codons an
   testthat::expect_equal(nrow(down_row), 1)
   testthat::expect_equal(down_row$codon, "TTG")
   testthat::expect_equal(down_row$protein_len, curr_row$protein_len - 4L)
+
+  # RBS genomic coordinates on forward strand
+  testthat::expect_equal(up_row$rbs_start, 3L)
+  testthat::expect_equal(up_row$rbs_end, 9L)
+  testthat::expect_equal(substr(full_genome, up_row$rbs_start + 1L, up_row$rbs_end), "AGGAGG")
 })
 
 testthat::test_that("find_alternative_starts handles reverse strand features properly", {
@@ -199,4 +204,207 @@ testthat::test_that("curate_feature_start commits coordinate and sequence update
   # Verify notes in annotations table
   annot_updated <- DBI::dbGetQuery(pool, "SELECT notes FROM annotations WHERE feature_id = 1 AND is_primary = 1")
   testthat::expect_true(grepl("coords: 100-400 -> 70-400", annot_updated$notes[1]))
+})
+
+testthat::test_that("find_alternative_starts performs stop-to-stop scanning beyond 90 bp on forward strand", {
+  # Construct a sequence with:
+  # - Blocked upstream ATG before a TAA stop codon (at -129 bp relative to curr_start)
+  # - In-frame TAA stop codon at -120 bp
+  # - Valid upstream GTG at -105 bp (> 90 bp) with no intervening stop
+  # - Annotated ATG at curr_start
+  # - Valid downstream TTG at +105 bp (> 90 bp)
+  # - Stop codon TGA at +120 bp
+  # - Post-stop ATG at +126 bp (must NOT be included)
+  spacer_codons <- function(n) paste(rep("GCT", n), collapse = "")
+
+  lead_blocked <- "ATGCCCTAA" # 9 bp: ATG at 0, CCC at 3, TAA at 6
+  up_region <- paste0(spacer_codons(4), "GTG", spacer_codons(34)) # 4*3 + 3 + 34*3 = 117 bp; GTG is -105 bp from curr_start
+  curr_cds <- paste0("ATG", spacer_codons(34), "TTG", spacer_codons(4), "TGA") # ATG at 0, TTG at +105, TGA at +120
+  trail_after_stop <- "GCCATGGCC"
+
+  full_genome <- paste0(lead_blocked, up_region, curr_cds, trail_after_stop)
+  curr_start <- nchar(lead_blocked) + nchar(up_region) # 9 + 117 = 126
+  curr_end <- curr_start + nchar(curr_cds)             # 126 + 123 = 249
+
+  df <- find_alternative_starts(
+    nt_seq = curr_cds,
+    current_start = curr_start,
+    current_end = curr_end,
+    strand = 1L,
+    genome_seq = full_genome
+  )
+
+  # Should include -105 (GTG), 0 (ATG), +105 (TTG)
+  testthat::expect_true(-105L %in% df$offset_bp)
+  testthat::expect_true(0L %in% df$offset_bp)
+  testthat::expect_true(105L %in% df$offset_bp)
+  # Must NOT include blocked upstream ATG (-126) or post-stop ATG (+129)
+  testthat::expect_false(-126L %in% df$offset_bp)
+  testthat::expect_false(129L %in% df$offset_bp)
+
+  # Finite window_bp should still restrict the scan
+  df_win <- find_alternative_starts(
+    nt_seq = curr_cds,
+    current_start = curr_start,
+    current_end = curr_end,
+    strand = 1L,
+    genome_seq = full_genome,
+    window_bp = 90
+  )
+  testthat::expect_equal(df_win$offset_bp, 0L)
+})
+
+testthat::test_that("find_alternative_starts performs stop-to-stop scanning and RBS coords on reverse strand", {
+  spacer_codons <- function(n) paste(rep("GCT", n), collapse = "")
+
+  # Reverse transcript (5' -> 3'):
+  # ATG (blocked by TAG) | TAG | 3xGCT | AGGAGGAAAAAA (12 bp, in-frame: AGG AGG AAA AAA) | GTG (-105 bp) | 34xGCT | ATG (0) | 34xGCT | TTG (+105 bp) | 4xGCT | TAA | ATG (post-stop)
+  rev_blocked <- "ATGTAG"
+  rev_rbs_lead <- paste0(spacer_codons(2), "AGGAGGAAAAAA") # 6 + 12 = 18 bp (in-frame)
+  rev_up_gtg <- paste0("GTG", spacer_codons(34))            # 3 + 102 = 105 bp
+  rev_curr_cds <- paste0("ATG", spacer_codons(34), "TTG", spacer_codons(4), "TAA")
+  rev_post_stop <- "GCCATG"
+
+  rev_full <- paste0(rev_blocked, rev_rbs_lead, rev_up_gtg, rev_curr_cds, rev_post_stop)
+  genomic_top <- reverse_complement_dna(rev_full)
+
+  # On genomic top strand:
+  # rev_post_stop is at the left [0, 6)
+  # rev_curr_cds is at [6, 6 + 123 = 129)
+  curr_start <- nchar(rev_post_stop)
+  curr_end <- curr_start + nchar(rev_curr_cds)
+
+  df_rev <- find_alternative_starts(
+    nt_seq = NULL,
+    current_start = curr_start,
+    current_end = curr_end,
+    strand = -1L,
+    genome_seq = genomic_top
+  )
+
+  testthat::expect_true(-105L %in% df_rev$offset_bp)
+  testthat::expect_true(0L %in% df_rev$offset_bp)
+  testthat::expect_true(105L %in% df_rev$offset_bp)
+  # Blocked upstream ATG before TAG (-126) and post-stop ATG (+126) excluded
+  testthat::expect_false(-126L %in% df_rev$offset_bp)
+  testthat::expect_false(126L %in% df_rev$offset_bp)
+
+  # Verify RBS genomic coordinates on reverse strand for GTG (-105 bp)
+  up_row <- df_rev[df_rev$offset_bp == -105L, ]
+  testthat::expect_equal(up_row$rbs_motif, "AGGAGG")
+  testthat::expect_false(is.na(up_row$rbs_start))
+  testthat::expect_false(is.na(up_row$rbs_end))
+  rbs_extracted <- reverse_complement_dna(substr(genomic_top, up_row$rbs_start + 1L, up_row$rbs_end))
+  testthat::expect_equal(rbs_extracted, "AGGAGG")
+})
+
+testthat::test_that("find_alternative_starts sets NA_integer_ for rbs_start/rbs_end when no RBS or no genome", {
+  # Case B (CDS only, no genome_seq)
+  cds <- paste0("ATG", paste(rep("GCT", 10), collapse = ""), "TTG", paste(rep("GCT", 5), collapse = ""), "TAA")
+  df_cds <- find_alternative_starts(
+    nt_seq = cds,
+    current_start = 100L,
+    current_end = 100L + nchar(cds),
+    strand = 1L,
+    genome_seq = NULL
+  )
+  testthat::expect_true(all(is.na(df_cds$rbs_start)))
+  testthat::expect_true(all(is.na(df_cds$rbs_end)))
+  testthat::expect_true(33L %in% df_cds$offset_bp)
+})
+
+testthat::test_that("load_phage_genome_seq reads FASTA, GenBank, and PHANTOM directories", {
+  tmp_db <- tempfile(fileext = ".sqlite")
+  tmp_dir <- tempfile("phage_src_")
+  dir.create(tmp_dir, recursive = TRUE)
+  on.exit({
+    unlink(tmp_db)
+    unlink(tmp_dir, recursive = TRUE)
+  }, add = TRUE)
+
+  pool <- get_db_pool(db_path = tmp_db)
+  on.exit(pool::poolClose(pool), add = TRUE)
+
+  fa_path <- file.path(tmp_dir, "genome.fasta")
+  writeLines(c(">contig1", "atgccc", "gggtaa", ">contig2", "cccccc"), fa_path)
+
+  gbk_path <- file.path(tmp_dir, "genome.gbk")
+  writeLines(c(
+    "LOCUS       TEST_PHAGE            12 bp    DNA     linear   PHG",
+    "ORIGIN",
+    "        1 atgcccgggt aa",
+    "//"
+  ), gbk_path)
+
+  phantom_dir <- file.path(tmp_dir, "iso_01")
+  dir.create(phantom_dir)
+  writeLines(c(
+    "LOCUS       PHANTOM_ISO           12 bp    DNA     linear   PHG",
+    "ORIGIN",
+    "        1 tttaaacccg gg",
+    "//"
+  ), file.path(phantom_dir, "pharokka.gbk"))
+
+  phages_df <- data.frame(
+    phage_id = c("p_fa", "p_gbk", "p_dir", "p_missing"),
+    run_id = NA_character_,
+    accession = c("A1", "A2", "A3", "A4"),
+    organism = "Test",
+    length_bp = 12L,
+    gc_content = 0.5,
+    topology = "linear",
+    source_type = c("phantom", "genbank", "phantom", "genbank"),
+    source_file = c(fa_path, gbk_path, phantom_dir, file.path(tmp_dir, "does_not_exist.gbk")),
+    stringsAsFactors = FALSE
+  )
+  DBI::dbAppendTable(pool, "phages", phages_df)
+
+  testthat::expect_equal(load_phage_genome_seq(pool, "p_fa"), "ATGCCCGGGTAA")
+  testthat::expect_equal(load_phage_genome_seq(pool, "p_gbk"), "ATGCCCGGGTAA")
+  testthat::expect_equal(load_phage_genome_seq(pool, "p_dir"), "TTTAAACCCGGG")
+  testthat::expect_null(load_phage_genome_seq(pool, "p_missing"))
+  testthat::expect_null(load_phage_genome_seq(pool, "nonexistent_id"))
+})
+
+testthat::test_that("count_alternative_starts matches sum(!is_current) across forward, reverse, and Case B", {
+  spacer_codons <- function(n) paste(rep("GCT", n), collapse = "")
+
+  # Forward strand
+  fwd_lead <- paste0("ATGCCCTAA", spacer_codons(4), "GTG", spacer_codons(34))
+  fwd_cds <- paste0("ATG", spacer_codons(34), "TTG", spacer_codons(4), "TGA")
+  fwd_genome <- paste0(fwd_lead, fwd_cds, "GCCATGGCC")
+  fwd_start <- nchar(fwd_lead)
+  fwd_end <- fwd_start + nchar(fwd_cds)
+
+  df_fwd <- find_alternative_starts(fwd_cds, fwd_start, fwd_end, strand = 1L, genome_seq = fwd_genome)
+  cnt_fwd <- count_alternative_starts(fwd_cds, fwd_start, fwd_end, strand = 1L, genome_seq = fwd_genome)
+  testthat::expect_identical(cnt_fwd, as.integer(sum(!df_fwd$is_current)))
+  testthat::expect_identical(cnt_fwd, 2L)
+
+  # Finite window
+  df_fwd_win <- find_alternative_starts(fwd_cds, fwd_start, fwd_end, strand = 1L, genome_seq = fwd_genome, window_bp = 90)
+  cnt_fwd_win <- count_alternative_starts(fwd_cds, fwd_start, fwd_end, strand = 1L, genome_seq = fwd_genome, window_bp = 90)
+  testthat::expect_identical(cnt_fwd_win, as.integer(sum(!df_fwd_win$is_current)))
+  testthat::expect_identical(cnt_fwd_win, 0L)
+
+  # Reverse strand
+  rev_full <- paste0("ATGTAG", spacer_codons(4), "GTG", spacer_codons(34), fwd_cds, "GCCATG")
+  genomic_top <- reverse_complement_dna(rev_full)
+  rev_start <- nchar("GCCATG")
+  rev_end <- rev_start + nchar(fwd_cds)
+
+  df_rev <- find_alternative_starts(NULL, rev_start, rev_end, strand = -1L, genome_seq = genomic_top)
+  cnt_rev <- count_alternative_starts(NULL, rev_start, rev_end, strand = -1L, genome_seq = genomic_top)
+  testthat::expect_identical(cnt_rev, as.integer(sum(!df_rev$is_current)))
+  testthat::expect_identical(cnt_rev, 2L)
+
+  # Case B (CDS-only fallback)
+  df_cds <- find_alternative_starts(fwd_cds, fwd_start, fwd_end, strand = 1L, genome_seq = NULL)
+  cnt_cds <- count_alternative_starts(fwd_cds, fwd_start, fwd_end, strand = 1L, genome_seq = NULL)
+  testthat::expect_identical(cnt_cds, as.integer(sum(!df_cds$is_current)))
+  testthat::expect_identical(cnt_cds, 1L)
+
+  # Invalid / empty inputs
+  testthat::expect_identical(count_alternative_starts(NULL, 0L, 10L), 0L)
+  testthat::expect_identical(count_alternative_starts("ATG", NA_integer_, 10L), 0L)
 })
