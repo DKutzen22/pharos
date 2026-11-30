@@ -5,6 +5,11 @@
 #' visualizations with CRAN ggplot2 and gggenes implementations, alongside
 #' optional ComplexHeatmap and gggenomes hooks.
 #'
+#' @param pool A \code{pool} or \code{DBI} database connection.
+#' @param phage_ids Character vector of phage identifiers to compare.
+#' @return A data.frame with columns \code{phage_id}, \code{cluster_id}, \code{copy_number},
+#'   and \code{phrog_category} representing the cluster presence-absence matrix.
+#'
 #' @importFrom ggplot2 ggplot aes geom_tile scale_fill_viridis_c scale_fill_manual theme_minimal labs element_text element_blank element_line
 #' @importFrom gggenes geom_gene_arrow theme_genes
 #' @export

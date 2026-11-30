@@ -43,6 +43,15 @@ normalize_circular_coordinates <- function(features_df,
   if (!"gene_symbol" %in% colnames(df)) df$gene_symbol <- ""
   if (!"flag_type" %in% colnames(df)) df$flag_type <- ""
   if (!"safety_severity" %in% colnames(df)) df$safety_severity <- ""
+  if (!"phrog_category" %in% colnames(df)) df$phrog_category <- "unknown function"
+  if (!"product" %in% colnames(df)) df$product <- ""
+  if (!"locus_tag" %in% colnames(df)) {
+    df$locus_tag <- if ("gene_id" %in% colnames(df)) {
+      as.character(df$gene_id)
+    } else {
+      paste0("feat_", seq_len(nrow(df)))
+    }
+  }
 
   # Ensure default values for NAs
   df$gene_symbol[is.na(df$gene_symbol)] <- ""
@@ -169,8 +178,10 @@ get_phrog_color_map <- function() {
 #'
 #' @param features_df Ingested feature records from SQLite or parse_genbank_record().
 #' @param gc_tracks_df Pre-computed GC sliding-window tracks from query_gc_tracks().
+#' @param gene_predictions_df Optional GeneMarkS prediction records from query_gene_predictions().
 #' @param genome_length Total phage genome length in base pairs.
 #' @param color_by Feature coloring channel: "phrog_category" or "strand".
+#' @param show_genemarks Whether to include the GeneMarkS predictions track when data is present.
 #' @param show_gc Whether to include the sliding GC percentage track.
 #' @param show_skew Whether to include the sliding GC skew track.
 #' @param circular_mode Wrap-around coordinate normalization mode ("split" or "virtual_linear").
@@ -179,8 +190,10 @@ get_phrog_color_map <- function() {
 #' @export
 build_gosling_phage_view <- function(features_df,
                                      gc_tracks_df = NULL,
+                                     gene_predictions_df = NULL,
                                      genome_length = 50000L,
                                      color_by = c("phrog_category", "strand"),
+                                     show_genemarks = TRUE,
                                      show_gc = TRUE,
                                      show_skew = TRUE,
                                      circular_mode = c("split", "virtual_linear"),
@@ -208,7 +221,9 @@ build_gosling_phage_view <- function(features_df,
     genome_length = genome_length,
     mode = circular_mode
   )
-  norm_feats$chromosome <- chr_name
+  if (nrow(norm_feats) > 0) {
+    norm_feats$chromosome <- chr_name
+  }
 
   # Handle empty features gracefully with a placeholder track
   if (nrow(norm_feats) == 0) {
@@ -219,6 +234,7 @@ build_gosling_phage_view <- function(features_df,
       label = "No features available for this isolate",
       stringsAsFactors = FALSE
     )
+    row.names(empty_df) <- NULL
     td <- shiny.gosling::track_data(
       type = "json",
       values = empty_df,
@@ -234,7 +250,7 @@ build_gosling_phage_view <- function(features_df,
       xe = shiny.gosling::visual_channel_x("end", type = "genomic"),
       color = shiny.gosling::visual_channel_color(value = "#f1f5f9"),
       height = 90,
-      width = 850
+      width = 700
     )
     composed_view <- shiny.gosling::compose_view(
       multi = TRUE,
@@ -297,7 +313,7 @@ build_gosling_phage_view <- function(features_df,
     stroke = shiny.gosling::visual_channel_stroke(value = "#334155"),
     strokeWidth = shiny.gosling::visual_channel_stroke_width(value = 0.5),
     height = 90,
-    width = 850
+    width = 700
   )
   tracks_list[[length(tracks_list) + 1]] <- gene_track
 
@@ -328,9 +344,58 @@ build_gosling_phage_view <- function(features_df,
         shiny.gosling::visual_channel_tooltip(field = "safety_severity", type = "nominal", alt = "Severity")
       ),
       height = 40,
-      width = 850
+      width = 700
     )
     tracks_list[[length(tracks_list) + 1]] <- safety_track
+  }
+
+  # -------------------------------------------------------------------------
+  # TRACK 2B: GeneMarkS Predictions Track (Optional)
+  # -------------------------------------------------------------------------
+  if (isTRUE(show_genemarks) && !is.null(gene_predictions_df) && nrow(gene_predictions_df) > 0) {
+    norm_gms <- normalize_circular_coordinates(
+      features_df = gene_predictions_df,
+      genome_length = genome_length,
+      mode = circular_mode
+    )
+    if (nrow(norm_gms) > 0) {
+      norm_gms$chromosome <- chr_name
+      if (!"caller" %in% colnames(norm_gms)) norm_gms$caller <- "GeneMarkS"
+      norm_gms$caller[is.na(norm_gms$caller) | !nzchar(norm_gms$caller)] <- "GeneMarkS"
+      row.names(norm_gms) <- NULL
+
+      gms_data <- shiny.gosling::track_data(
+        type = "json",
+        values = norm_gms,
+        chromosomeField = "chromosome",
+        genomicFields = c("start", "end")
+      )
+
+      gms_tooltips <- shiny.gosling::visual_channel_tooltips(
+        shiny.gosling::visual_channel_tooltip(field = "locus_tag", type = "nominal", alt = "Prediction ID"),
+        shiny.gosling::visual_channel_tooltip(field = "caller", type = "nominal", alt = "Caller"),
+        shiny.gosling::visual_channel_tooltip(field = "start", type = "genomic", alt = "Start Position (bp)"),
+        shiny.gosling::visual_channel_tooltip(field = "end", type = "genomic", alt = "End Position (bp)"),
+        shiny.gosling::visual_channel_tooltip(field = "strand_label", type = "nominal", alt = "Strand")
+      )
+
+      track_genemarks <- shiny.gosling::add_single_track(
+        id = "track_genemarks",
+        title = "GeneMarkS Predictions",
+        data = gms_data,
+        mark = "rect",
+        x = shiny.gosling::visual_channel_x("start", type = "genomic"),
+        xe = shiny.gosling::visual_channel_x("end", type = "genomic"),
+        color = shiny.gosling::visual_channel_color(value = "#7c3aed"),
+        tooltip = gms_tooltips,
+        opacity = shiny.gosling::visual_channel_opacity(value = 0.85),
+        stroke = shiny.gosling::visual_channel_stroke(value = "#4c1d95"),
+        strokeWidth = shiny.gosling::visual_channel_stroke_width(value = 0.5),
+        height = 55,
+        width = 700
+      )
+      tracks_list[[length(tracks_list) + 1]] <- track_genemarks
+    }
   }
 
   # -------------------------------------------------------------------------
@@ -344,6 +409,7 @@ build_gosling_phage_view <- function(features_df,
       gc_pct = as.numeric(gc_tracks_df$gc_pct) * 100,
       stringsAsFactors = FALSE
     )
+    row.names(gc_clean) <- NULL
     gc_data <- shiny.gosling::track_data(
       type = "json",
       values = gc_clean,
@@ -361,7 +427,7 @@ build_gosling_phage_view <- function(features_df,
       color = shiny.gosling::visual_channel_color(value = "#2563eb"),
       strokeWidth = shiny.gosling::visual_channel_stroke_width(value = 1.2),
       height = 65,
-      width = 850
+      width = 700
     )
     tracks_list[[length(tracks_list) + 1]] <- gc_track
   }
@@ -377,6 +443,7 @@ build_gosling_phage_view <- function(features_df,
       gc_skew = as.numeric(gc_tracks_df$gc_skew),
       stringsAsFactors = FALSE
     )
+    row.names(skew_clean) <- NULL
     skew_data <- shiny.gosling::track_data(
       type = "json",
       values = skew_clean,
@@ -393,7 +460,7 @@ build_gosling_phage_view <- function(features_df,
       y = shiny.gosling::visual_channel_y("gc_skew", type = "quantitative", axis = "left"),
       color = shiny.gosling::visual_channel_color(value = "#ef4444"),
       height = 65,
-      width = 850
+      width = 700
     )
     tracks_list[[length(tracks_list) + 1]] <- skew_track
   }
@@ -404,6 +471,327 @@ build_gosling_phage_view <- function(features_df,
     assembly = list(list(chr_name, as.integer(genome_length))),
     xDomain = list(interval = c(0, as.integer(genome_length))),
     tracks = do.call(shiny.gosling::add_multi_tracks, tracks_list),
+    layout = "linear"
+  )
+
+  shiny.gosling::gosling(component_id, composed_view)
+}
+
+#' Build Focused Micro-Track Gosling View for Protein Inspector
+#'
+#' @description
+#' Generates a focused linear 3-track Gosling.js visualization centered on a
+#' selected genomic feature, stacking the Primary CDS, overlapping GeneMarkS
+#' predictions, and Alternative Start / RBS candidate markers.
+#'
+#' @param feature_row Single-row data frame describing the selected feature
+#'   (requires \code{start_pos}, \code{end_pos}, and optionally \code{phage_id},
+#'   \code{locus_tag}, \code{gene_symbol}, \code{product}, \code{strand}).
+#' @param gene_predictions_df Optional data frame of overlapping GeneMarkS predictions.
+#' @param alt_starts_df Optional data frame of alternative start candidates from
+#'   \code{find_alternative_starts()}.
+#' @param genome_length Total phage genome length in base pairs.
+#' @param flank_bp Flanking window around the feature in base pairs (default 500L).
+#' @param component_id HTML identifier for the Gosling component.
+#' @return A shiny.gosling component object ready for renderGosling(), or NULL if
+#'   shiny.gosling is unavailable or \code{feature_row} is empty.
+#' @export
+build_gosling_feature_micro_track <- function(feature_row,
+                                              gene_predictions_df = NULL,
+                                              alt_starts_df = NULL,
+                                              genome_length = 50000L,
+                                              flank_bp = 500L,
+                                              component_id = "inspector_gosling_micro") {
+  if (!requireNamespace("shiny.gosling", quietly = TRUE)) {
+    warning("shiny.gosling package is not available.")
+    return(NULL)
+  }
+
+  if (is.null(feature_row) || nrow(feature_row) == 0) {
+    return(NULL)
+  }
+
+  genome_length <- as.integer(genome_length)
+  if (is.na(genome_length) || genome_length <= 0L) genome_length <- 50000L
+  flank_bp <- as.integer(flank_bp)
+  if (is.na(flank_bp) || flank_bp < 0L) flank_bp <- 500L
+
+  f1 <- feature_row[1, , drop = FALSE]
+  f_start <- as.integer(f1$start_pos[1])
+  f_end <- as.integer(f1$end_pos[1])
+
+  win_start <- max(0L, f_start - flank_bp)
+  win_end <- min(genome_length, f_end + flank_bp)
+  if (win_end <= win_start) {
+    win_end <- win_start + 100L
+  }
+  assembly_len <- max(genome_length, win_end)
+
+  if (!is.null(alt_starts_df) && nrow(alt_starts_df) > 0) {
+    ext_vals <- integer(0)
+    if ("pos" %in% colnames(alt_starts_df)) {
+      ext_vals <- c(ext_vals, as.integer(alt_starts_df$pos))
+    }
+    if ("rbs_start" %in% colnames(alt_starts_df)) {
+      ext_vals <- c(ext_vals, as.integer(alt_starts_df$rbs_start))
+    }
+    if ("rbs_end" %in% colnames(alt_starts_df)) {
+      ext_vals <- c(ext_vals, as.integer(alt_starts_df$rbs_end))
+    }
+    ext_vals <- ext_vals[!is.na(ext_vals)]
+    if (length(ext_vals) > 0) {
+      win_start <- max(0L, min(win_start, min(ext_vals)))
+      win_end <- min(assembly_len, max(win_end, max(ext_vals)))
+    }
+  }
+
+  chr_name <- if ("phage_id" %in% colnames(f1) && !is.na(f1$phage_id[1]) && nzchar(f1$phage_id[1])) {
+    as.character(f1$phage_id[1])
+  } else {
+    "phage"
+  }
+
+  # 1. Primary CDS Track (micro_primary_cds)
+  cds_df <- data.frame(
+    chromosome = chr_name,
+    start = f_start,
+    end = f_end,
+    locus_tag = if ("locus_tag" %in% colnames(f1) && !is.na(f1$locus_tag[1])) as.character(f1$locus_tag[1]) else "feature",
+    gene_symbol = if ("gene_symbol" %in% colnames(f1) && !is.na(f1$gene_symbol[1])) as.character(f1$gene_symbol[1]) else "",
+    product = if ("product" %in% colnames(f1) && !is.na(f1$product[1])) as.character(f1$product[1]) else "",
+    strand_label = if ("strand" %in% colnames(f1) && !is.na(f1$strand[1]) && f1$strand[1] %in% c(-1L, -1, "-")) "-" else "+",
+    stringsAsFactors = FALSE
+  )
+  row.names(cds_df) <- NULL
+
+  cds_data <- shiny.gosling::track_data(
+    type = "json",
+    values = cds_df,
+    chromosomeField = "chromosome",
+    genomicFields = c("start", "end")
+  )
+
+  track_primary <- shiny.gosling::add_single_track(
+    id = "micro_primary_cds",
+    title = "Primary CDS",
+    data = cds_data,
+    mark = "rect",
+    x = shiny.gosling::visual_channel_x("start", type = "genomic", axis = "bottom"),
+    xe = shiny.gosling::visual_channel_x("end", type = "genomic"),
+    color = shiny.gosling::visual_channel_color(value = "#10b981"),
+    stroke = shiny.gosling::visual_channel_stroke(value = "#065f46"),
+    strokeWidth = shiny.gosling::visual_channel_stroke_width(value = 0.75),
+    tooltip = shiny.gosling::visual_channel_tooltips(
+      shiny.gosling::visual_channel_tooltip(field = "locus_tag", type = "nominal", alt = "Locus Tag"),
+      shiny.gosling::visual_channel_tooltip(field = "gene_symbol", type = "nominal", alt = "Gene"),
+      shiny.gosling::visual_channel_tooltip(field = "product", type = "nominal", alt = "Product"),
+      shiny.gosling::visual_channel_tooltip(field = "start", type = "genomic", alt = "Start (bp)"),
+      shiny.gosling::visual_channel_tooltip(field = "end", type = "genomic", alt = "End (bp)"),
+      shiny.gosling::visual_channel_tooltip(field = "strand_label", type = "nominal", alt = "Strand")
+    ),
+    height = 42,
+    width = 700
+  )
+
+  # 2. GeneMarkS Calls Track (micro_genemarks) with clean empty-state handling
+  has_gms <- !is.null(gene_predictions_df) && nrow(gene_predictions_df) > 0
+  if (has_gms) {
+    gms_df <- data.frame(
+      chromosome = rep(chr_name, nrow(gene_predictions_df)),
+      start = as.integer(gene_predictions_df$start_pos),
+      end = as.integer(gene_predictions_df$end_pos),
+      gene_id = if ("gene_id" %in% colnames(gene_predictions_df)) {
+        as.character(gene_predictions_df$gene_id)
+      } else if ("locus_tag" %in% colnames(gene_predictions_df)) {
+        as.character(gene_predictions_df$locus_tag)
+      } else {
+        paste0("gms_", seq_len(nrow(gene_predictions_df)))
+      },
+      caller = if ("caller" %in% colnames(gene_predictions_df)) {
+        as.character(gene_predictions_df$caller)
+      } else {
+        rep("GeneMarkS", nrow(gene_predictions_df))
+      },
+      strand_label = if ("strand" %in% colnames(gene_predictions_df)) {
+        ifelse(gene_predictions_df$strand %in% c(-1L, -1, "-"), "-", "+")
+      } else {
+        rep("+", nrow(gene_predictions_df))
+      },
+      stringsAsFactors = FALSE
+    )
+    row.names(gms_df) <- NULL
+
+    gms_data <- shiny.gosling::track_data(
+      type = "json",
+      values = gms_df,
+      chromosomeField = "chromosome",
+      genomicFields = c("start", "end")
+    )
+
+    track_gms <- shiny.gosling::add_single_track(
+      id = "micro_genemarks",
+      title = "GeneMarkS Calls",
+      data = gms_data,
+      mark = "rect",
+      x = shiny.gosling::visual_channel_x("start", type = "genomic"),
+      xe = shiny.gosling::visual_channel_x("end", type = "genomic"),
+      color = shiny.gosling::visual_channel_color(value = "#7c3aed"),
+      opacity = shiny.gosling::visual_channel_opacity(value = 0.85),
+      stroke = shiny.gosling::visual_channel_stroke(value = "#4c1d95"),
+      strokeWidth = shiny.gosling::visual_channel_stroke_width(value = 0.5),
+      tooltip = shiny.gosling::visual_channel_tooltips(
+        shiny.gosling::visual_channel_tooltip(field = "gene_id", type = "nominal", alt = "Prediction ID"),
+        shiny.gosling::visual_channel_tooltip(field = "caller", type = "nominal", alt = "Caller"),
+        shiny.gosling::visual_channel_tooltip(field = "start", type = "genomic", alt = "Start (bp)"),
+        shiny.gosling::visual_channel_tooltip(field = "end", type = "genomic", alt = "End (bp)"),
+        shiny.gosling::visual_channel_tooltip(field = "strand_label", type = "nominal", alt = "Strand")
+      ),
+      height = 40,
+      width = 700
+    )
+  } else {
+    gms_empty_df <- data.frame(
+      chromosome = chr_name,
+      start = win_start,
+      end = win_end,
+      status = "No GeneMarkS predictions in window",
+      stringsAsFactors = FALSE
+    )
+    row.names(gms_empty_df) <- NULL
+
+    gms_empty_data <- shiny.gosling::track_data(
+      type = "json",
+      values = gms_empty_df,
+      chromosomeField = "chromosome",
+      genomicFields = c("start", "end")
+    )
+
+    track_gms <- shiny.gosling::add_single_track(
+      id = "micro_genemarks",
+      title = "GeneMarkS Calls (None in window)",
+      data = gms_empty_data,
+      mark = "rect",
+      x = shiny.gosling::visual_channel_x("start", type = "genomic"),
+      xe = shiny.gosling::visual_channel_x("end", type = "genomic"),
+      color = shiny.gosling::visual_channel_color(value = "#f1f5f9"),
+      opacity = shiny.gosling::visual_channel_opacity(value = 0.5),
+      tooltip = shiny.gosling::visual_channel_tooltips(
+        shiny.gosling::visual_channel_tooltip(field = "status", type = "nominal", alt = "Status")
+      ),
+      height = 32,
+      width = 700
+    )
+  }
+
+  # 3. Alt Starts & RBS Markers Track (micro_alt_starts)
+  has_alt <- !is.null(alt_starts_df) && nrow(alt_starts_df) > 0
+  if (has_alt) {
+    alt_pos <- as.integer(alt_starts_df$pos)
+    alt_df <- data.frame(
+      chromosome = rep(chr_name, nrow(alt_starts_df)),
+      start = alt_pos,
+      end = alt_pos + 3L,
+      codon = if ("codon" %in% colnames(alt_starts_df)) as.character(alt_starts_df$codon) else "ATG",
+      status = if ("is_current" %in% colnames(alt_starts_df)) {
+        ifelse(alt_starts_df$is_current, "Annotated Start", "Alternative Candidate")
+      } else {
+        rep("Candidate", nrow(alt_starts_df))
+      },
+      rbs = if ("rbs_motif" %in% colnames(alt_starts_df)) {
+        ifelse(!is.na(alt_starts_df$rbs_motif) & alt_starts_df$rbs_motif != "-",
+               as.character(alt_starts_df$rbs_motif), "None")
+      } else {
+        rep("None", nrow(alt_starts_df))
+      },
+      stringsAsFactors = FALSE
+    )
+
+    if (all(c("rbs_start", "rbs_end") %in% colnames(alt_starts_df))) {
+      rbs_idx <- which(!is.na(alt_starts_df$rbs_start) & !is.na(alt_starts_df$rbs_end))
+      if (length(rbs_idx) > 0) {
+        rbs_s <- pmax(0L, as.integer(alt_starts_df$rbs_start[rbs_idx]))
+        rbs_e <- pmin(assembly_len, as.integer(alt_starts_df$rbs_end[rbs_idx]))
+        rbs_start_safe <- pmin(rbs_s, rbs_e)
+        rbs_end_safe <- pmax(rbs_s, rbs_e)
+        rbs_motif_vals <- if ("rbs_motif" %in% colnames(alt_starts_df)) {
+          as.character(alt_starts_df$rbs_motif[rbs_idx])
+        } else {
+          rep("RBS", length(rbs_idx))
+        }
+        rbs_df <- data.frame(
+          chromosome = rep(chr_name, length(rbs_idx)),
+          start = rbs_start_safe,
+          end = rbs_end_safe,
+          codon = rbs_motif_vals,
+          status = rep("RBS Motif", length(rbs_idx)),
+          rbs = paste0(rbs_start_safe, "..", rbs_end_safe, " (", rbs_motif_vals, ")"),
+          stringsAsFactors = FALSE
+        )
+        alt_df <- rbind(alt_df, rbs_df)
+      }
+    }
+    row.names(alt_df) <- NULL
+
+    alt_data <- shiny.gosling::track_data(
+      type = "json",
+      values = alt_df,
+      chromosomeField = "chromosome",
+      genomicFields = c("start", "end")
+    )
+
+    track_alt <- shiny.gosling::add_single_track(
+      id = "micro_alt_starts",
+      title = "Alt Starts & RBS Markers",
+      data = alt_data,
+      mark = "point",
+      x = shiny.gosling::visual_channel_x("start", type = "genomic"),
+      xe = shiny.gosling::visual_channel_x("end", type = "genomic"),
+      color = shiny.gosling::visual_channel_color(field = "status", type = "nominal", legend = FALSE),
+      size = shiny.gosling::visual_channel_size(value = 6),
+      tooltip = shiny.gosling::visual_channel_tooltips(
+        shiny.gosling::visual_channel_tooltip(field = "status", type = "nominal", alt = "Status"),
+        shiny.gosling::visual_channel_tooltip(field = "codon", type = "nominal", alt = "Start Codon"),
+        shiny.gosling::visual_channel_tooltip(field = "start", type = "genomic", alt = "Position (bp)"),
+        shiny.gosling::visual_channel_tooltip(field = "rbs", type = "nominal", alt = "RBS Motif")
+      ),
+      height = 36,
+      width = 700
+    )
+  } else {
+    alt_empty_df <- data.frame(
+      chromosome = chr_name,
+      start = win_start,
+      end = win_start + 1L,
+      status = "No alternative starts detected",
+      stringsAsFactors = FALSE
+    )
+    row.names(alt_empty_df) <- NULL
+
+    alt_empty_data <- shiny.gosling::track_data(
+      type = "json",
+      values = alt_empty_df,
+      chromosomeField = "chromosome",
+      genomicFields = c("start", "end")
+    )
+
+    track_alt <- shiny.gosling::add_single_track(
+      id = "micro_alt_starts",
+      title = "Alt Starts & RBS Markers (None)",
+      data = alt_empty_data,
+      mark = "point",
+      x = shiny.gosling::visual_channel_x("start", type = "genomic"),
+      xe = shiny.gosling::visual_channel_x("end", type = "genomic"),
+      opacity = shiny.gosling::visual_channel_opacity(value = 0),
+      height = 30,
+      width = 700
+    )
+  }
+
+  composed_view <- shiny.gosling::compose_view(
+    multi = TRUE,
+    assembly = list(list(chr_name, as.integer(assembly_len))),
+    xDomain = list(interval = c(win_start, win_end)),
+    tracks = shiny.gosling::add_multi_tracks(track_primary, track_gms, track_alt),
     layout = "linear"
   )
 

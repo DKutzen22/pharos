@@ -16,6 +16,13 @@ get_phrog_colors <- function() {
 #' Generates ggplot2 and gggenes linear gene tracks colored by PHROG
 #' category, with optional safety flag callouts and sliding GC tracks.
 #'
+#' @param features_df Data.frame of features containing start_pos, end_pos, strand, feature_type, and phrog_category.
+#' @param safety_flags_df Optional data.frame of safety flags to overlay on features.
+#' @param color_by Feature coloring scheme: \code{"phrog_category"}, \code{"strand"}, or \code{"feature_type"}.
+#' @param start_pos Optional minimum genomic coordinate filter (bp).
+#' @param end_pos Optional maximum genomic coordinate filter (bp).
+#' @return A \code{ggplot} object representing the linear genome map.
+#'
 #' @importFrom ggplot2 ggplot aes geom_line geom_area scale_fill_manual theme_minimal labs coord_cartesian element_text element_line element_blank
 #' @importFrom gggenes geom_gene_arrow theme_genes
 #' @export
