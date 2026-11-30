@@ -4,6 +4,13 @@
 #' Streams FASTA sequences and tabular queries directly to disk in chunks,
 #' preventing high RAM spikes and event loop blocking in Shiny.
 #'
+#' @param pool A \code{pool} or \code{DBI} database connection.
+#' @param phage_ids Character vector of phage identifiers to export.
+#' @param seq_type Sequence type to export: \code{"aa"} for amino acid (default) or \code{"nt"} for nucleotide.
+#' @param output_file Path to the destination FASTA output file.
+#' @param chunk_size Number of feature records to fetch and write per streaming batch (default: 500).
+#' @return Invisibly returns the destination \code{output_file} path.
+#'
 #' @importFrom DBI dbSendQuery dbFetch dbClearResult
 #' @importFrom writexl write_xlsx
 #' @export
