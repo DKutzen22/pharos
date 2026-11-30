@@ -34,5 +34,7 @@ Suggests:
     ComplexHeatmap,
     gggenomes,
     Biostrings
+biocViews: Software, Visualization
+Remotes: Appsilon/shiny.gosling
 Config/testthat/edition: 3
 Config/roxygen2/version: 8.1.0
