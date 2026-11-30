@@ -51,6 +51,12 @@ calc_gc_sliding_window <- function(phage_id, nt_seq, window_size = 500, step_siz
   )
 }
 
+#' Safe Sequence Length Index Vector
+#'
+#' @param n Non-negative integer length.
+#' @return An integer sequence from 1 to \code{n}, or \code{integer(0)} if \code{n <= 0}.
+#' @keywords internal
+#' @noRd
 seq_len_idx <- function(n) {
   if (n <= 0) integer(0) else seq_len(n)
 }

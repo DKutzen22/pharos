@@ -31,7 +31,13 @@ parse_genbank_record <- function(gbk_path, source_type = c("genbank", "ncbi_entr
 
   tokens <- strsplit(trimws(locus_line[1]), "\\s+")[[1]]
   phage_id <- ifelse(length(tokens) >= 2, tokens[2], basename(gbk_path))
-  topology <- if (any(grepl("circular", tokens, ignore.case = TRUE))) "circular" else "linear"
+  topology <- if (any(grepl("^circular$", tokens, ignore.case = TRUE))) {
+    "circular"
+  } else if (any(grepl("^linear$", tokens, ignore.case = TRUE))) {
+    "linear"
+  } else {
+    "unknown"
+  }
 
   # Accession & Organism
   acc_line <- grep("^ACCESSION", lines, value = TRUE)

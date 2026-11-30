@@ -6,22 +6,41 @@
 #' and atomic curation workflows to promote user-reviewed functional calls
 #' as primary annotations in SQLite.
 #'
+#' @param sequence Amino acid or nucleotide query sequence.
+#' @param program Character string indicating the BLAST program ("blastp", "blastx", or "blastn").
+#' @param database Character string indicating target database ("swissprot", "refseq_protein", "nr", "pdb", "nt").
+#' @param max_hits Maximum number of alignments to return (default 10).
+#' @param api_key Optional NCBI API key to increase rate limits to 10 req/s.
+#' @param poll_interval Seconds between status polling requests (default 6, recommended >= 5).
+#' @param max_poll_time Maximum seconds to wait before timing out (default 300).
+#' @param mock_fallback If TRUE, returns synthetic mock results on timeout or offline.
+#' @param progress_callback Optional callback function `f(msg, rid, elapsed, rtoe)` for live progress updates.
+#' @return A data.frame of BLAST hit alignments with columns:
+#'   \code{accession}, \code{title}, \code{evalue}, \code{bitscore},
+#'   \code{identity_pct}, and \code{query_coverage}.
+#'
 #' @importFrom DBI dbGetQuery dbExecute
 #' @importFrom pool poolWithTransaction
 #' @importFrom xml2 read_xml xml_find_all xml_find_first xml_text
 #' @importFrom httr POST GET content
 #' @export
 run_ncbi_blast <- function(sequence,
-                           program = c("blastp", "blastn"),
-                           database = "nr",
+                           program = c("blastp", "blastx", "blastn"),
+                           database = c("swissprot", "refseq_protein", "nr", "pdb", "nt"),
                            max_hits = 10,
                            api_key = NULL,
-                           poll_interval = 5,
-                           max_poll_time = 180,
+                           poll_interval = 6,
+                           max_poll_time = 300,
                            mock_fallback = FALSE,
                            progress_callback = NULL) {
   program <- match.arg(program)
+  if (is.character(database) && length(database) > 1) {
+    database <- database[1]
+  }
+  database <- as.character(database)
   max_hits <- as.integer(max_hits)
+  poll_interval <- max(5, as.numeric(poll_interval)) # Enforce NCBI >= 5s recommendation
+  max_poll_time <- max(30, as.numeric(max_poll_time))
   if (is.null(api_key) || !nzchar(trimws(api_key))) {
     api_key <- Sys.getenv("NCBI_API_KEY", unset = "")
     if (!nzchar(api_key)) api_key <- NULL
@@ -62,7 +81,7 @@ run_ncbi_blast <- function(sequence,
   }
 
   if (is.function(progress_callback)) {
-    tryCatch(progress_callback("Submitting query to NCBI QBlast service...", NULL, 0), error = function(e) NULL)
+    tryCatch(progress_callback(sprintf("Submitting query to NCBI QBlast service (%s, %s)...", program, database), NULL, 0, NULL), error = function(e) NULL)
   }
 
   # Submit job via QBlast PUT
@@ -83,6 +102,10 @@ run_ncbi_blast <- function(sequence,
   rid_match <- regmatches(put_txt, regexec("RID = ([A-Z0-9]+)", put_txt))
   rid <- if (length(rid_match[[1]]) >= 2) rid_match[[1]][2] else NULL
 
+  # Parse RTOE (Request Time Of Execution in seconds) if provided by NCBI
+  rtoe_match <- regmatches(put_txt, regexec("RTOE = ([0-9]+)", put_txt))
+  rtoe <- if (length(rtoe_match[[1]]) >= 2) as.integer(rtoe_match[[1]][2]) else NULL
+
   if (is.null(rid) || !nzchar(rid)) {
     if (mock_fallback) {
       return(mock_blast_results(clean_seq, program = program, max_hits = max_hits))
@@ -93,16 +116,20 @@ run_ncbi_blast <- function(sequence,
     stop("NCBI BLAST did not return a valid Request ID (RID). ", detail)
   }
 
+  rtoe_msg <- if (!is.null(rtoe) && !is.na(rtoe)) sprintf(" (Est. wait: ~%ds)", rtoe) else ""
   if (is.function(progress_callback)) {
-    tryCatch(progress_callback(sprintf("Job submitted. RID: %s. Polling NCBI servers...", rid), rid, 0), error = function(e) NULL)
+    tryCatch(progress_callback(sprintf("Job submitted. RID: %s%s. Polling NCBI queue...", rid, rtoe_msg), rid, 0, rtoe), error = function(e) NULL)
   }
+
+  # Initial wait based on RTOE if available (respecting NCBI recommended wait)
+  initial_wait <- if (!is.null(rtoe) && rtoe > 0) min(rtoe, 15) else poll_interval
+  Sys.sleep(initial_wait)
 
   # Poll loop
   start_time <- Sys.time()
   is_ready <- FALSE
 
   while (as.numeric(difftime(Sys.time(), start_time, units = "secs")) < max_poll_time) {
-    Sys.sleep(poll_interval)
     elapsed <- round(as.numeric(difftime(Sys.time(), start_time, units = "secs")), 0)
 
     query_params <- list(
@@ -118,8 +145,9 @@ run_ncbi_blast <- function(sequence,
 
     if (is.null(stat_res) || httr::status_code(stat_res) != 200) {
       if (is.function(progress_callback)) {
-        tryCatch(progress_callback(sprintf("Polling NCBI (RID: %s)... elapsed %ds (retrying connection)", rid, elapsed), rid, elapsed), error = function(e) NULL)
+        tryCatch(progress_callback(sprintf("Polling NCBI (RID: %s)... elapsed %ds (retrying connection)", rid, elapsed), rid, elapsed, rtoe), error = function(e) NULL)
       }
+      Sys.sleep(poll_interval)
       next
     }
 
@@ -145,20 +173,25 @@ run_ncbi_blast <- function(sequence,
     }
 
     if (is.function(progress_callback)) {
-      tryCatch(progress_callback(sprintf("Polling NCBI (RID: %s)... elapsed %ds (Status: WAITING)", rid, elapsed), rid, elapsed), error = function(e) NULL)
+      status_detail <- if (!is.null(rtoe)) sprintf("est. %ds", rtoe) else "queued"
+      tryCatch(progress_callback(sprintf("Polling NCBI (RID: %s, %s)... elapsed %ds / max %ds (Status: WAITING)", rid, status_detail, elapsed, as.integer(max_poll_time)), rid, elapsed, rtoe), error = function(e) NULL)
     }
-    # If Status=WAITING, continue polling
+
+    Sys.sleep(poll_interval)
   }
 
   if (!is_ready) {
     if (mock_fallback) {
       return(mock_blast_results(clean_seq, program = program, max_hits = max_hits))
     }
-    stop("NCBI BLAST search timed out after ", max_poll_time, " seconds (RID: ", rid, ").")
+    stop(sprintf(
+      "NCBI BLAST search timed out after %d seconds (RID: %s, Database: %s). NCBI QBLAST servers may be under heavy load. Tip: Search 'SwissProt' or 'RefSeq' instead of 'NR' for faster responses, or increase the timeout limit.",
+      as.integer(max_poll_time), rid, database
+    ))
   }
 
   if (is.function(progress_callback)) {
-    tryCatch(progress_callback(sprintf("Results ready (RID: %s)! Downloading XML report...", rid), rid, max_poll_time), error = function(e) NULL)
+    tryCatch(progress_callback(sprintf("Results ready (RID: %s)! Downloading XML report...", rid), rid, max_poll_time, rtoe), error = function(e) NULL)
   }
 
   # Fetch XML results
