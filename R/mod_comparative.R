@@ -6,65 +6,81 @@ mod_comparative_ui <- function(id) {
   ns <- shiny::NS(id)
 
   shiny::tags$div(
-    class = "comparative-page-wrapper",
+    class = "genome-viz-workbench",
 
-    # Hero Banner
+    # Fresnel Optics Docked View Toolbar (36px)
     shiny::div(
-      class = "page-hero-card d-flex justify-content-between align-items-center flex-wrap gap-3",
+      class = "workbench-toolbar-dock",
       shiny::div(
-        shiny::h2(class = "hero-title", "Comparative Genomics Hub"),
-        shiny::p(class = "hero-subtitle", "Compare gene family conservation (Phams) and synteny conservation alignments across phage cohorts.")
+        class = "d-flex align-items-center gap-3",
+        shiny::tags$span(class = "fw-bold text-main fs-7 text-uppercase tracking-wider", "Comparative Genomics"),
+        shiny::tags$span(class = "badge badge-soft-primary", "Synteny & Homology Clusters")
+      ),
+      shiny::div(
+        class = "d-flex align-items-center gap-2",
+        shiny::tags$small(class = "text-muted fs-8 fw-semibold", "STATUS: READY")
       )
     ),
 
-    bslib::layout_sidebar(
-      sidebar = bslib::sidebar(
-        title = shiny::div(
-          class = "d-flex align-items-center gap-2",
-          shiny::tags$span("Comparative Controls")
-        ),
+    # Split-Pane Workbench Layout
+    shiny::div(
+      class = "workbench-panes-split",
+
+      # Collapsible Left Rail (Phage Picker & Comparative Controls)
+      shiny::div(
+        class = "workbench-rail-left",
+        shiny::tags$div(class = "rail-section-header", shiny::icon("dna"), "Select Genomes"),
         shiny::div(
           class = "mb-3",
           shiny::selectizeInput(
             ns("phage_picker"),
-            "Select Phages for Comparison",
+            "Choose Genomes to Compare",
             choices = NULL,
             multiple = TRUE,
-            options = list(plugins = list("remove_button"))
+            options = list(
+              plugins = list("remove_button"),
+              dropdownParent = "body"
+            )
           )
         ),
+        shiny::tags$div(class = "rail-section-header", shiny::icon("project-diagram"), "Analysis Mode"),
         shiny::div(
           class = "mb-3",
           shiny::radioButtons(
             ns("comp_view"),
             "Analysis View",
             choices = c(
-              "Gene Cluster (Pham) Matrix" = "heatmap",
-              "Synteny Alignment Track" = "synteny"
+              "Homology Matrix (PHROGs)" = "heatmap",
+              "Synteny Alignment" = "synteny"
             )
           )
         ),
         shiny::actionButton(
           ns("btn_compare"),
-          "Run Comparison",
-          class = "btn-primary w-100"
+          "Generate Comparison",
+          class = "btn-primary w-100 mt-2"
         )
       ),
 
-      # Output Card
-      bslib::card(
-        class = "mb-4",
-        bslib::card_header(
-          shiny::div(
-            class = "card-header-title",
-            shiny::tags$span("Comparative Analysis Output")
-          )
-        ),
-        bslib::card_body(
-          shinycssloaders::withSpinner(
-            shiny::plotOutput(ns("comparative_plot"), height = "560px"),
-            type = 4,
-            color = "#2563eb"
+      # Center Genome Canvas (Comparative Synteny & Heatmap Track)
+      shiny::div(
+        class = "workbench-canvas-center",
+
+        # Output Card
+        bslib::card(
+          class = "mb-4 border shadow-none",
+          bslib::card_header(
+            shiny::div(
+              class = "card-header-title",
+              shiny::tags$span("Comparative Analysis Output")
+            )
+          ),
+          bslib::card_body(
+            shinycssloaders::withSpinner(
+              shiny::plotOutput(ns("comparative_plot"), height = "560px"),
+              type = 4,
+              color = "#0284c7"
+            )
           )
         )
       )

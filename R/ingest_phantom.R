@@ -28,12 +28,22 @@ resolve_tool_columns <- function(df, tool = c("pharokka", "phold", "phynteny", "
       phrog_id = c("phold_phrog", "phrog", "phrog_id"),
       phrog_category = c("phold_category", "category"),
       evalue = c("evalue", "foldseek_evalue"),
-      bitscore = c("bitscore", "foldseek_bitscore")
+      bitscore = c("bitscore", "foldseek_bitscore"),
+      tophit_protein = c("tophit_protein", "target", "foldseek_target", "hit_accession"),
+      annotation_source = c("annotation_source", "annotation_method"),
+      annotation_confidence = c("annotation_confidence", "confidence"),
+      fident = c("fident", "pident", "identity"),
+      prostt5_confidence = c("prostt5_confidence", "plddt")
     ),
     phynteny = list(
-      locus_tag = c("locus_tag", "cds_id", "gene_id"),
-      phrog_category = c("phynteny_category", "category"),
-      confidence_score = c("phynteny_score", "confidence", "probability"),
+      locus_tag = c("locus_tag", "cds_id", "gene_id", "ID"),
+      start_pos = c("start", "start_pos", "begin"),
+      end_pos = c("end", "stop", "end_pos"),
+      strand = c("strand", "frame", "orientation"),
+      phrog_id = c("phrog_id", "phrog", "PHROG"),
+      phrog_category = c("phrog_category", "category"),
+      phynteny_category = c("phynteny_category", "phynteny_cat", "predicted_category"),
+      confidence_score = c("phynteny_confidence", "confidence", "probability", "phynteny_score"),
       product = c("phynteny_product", "product")
     ),
     safety = list(
@@ -60,6 +70,59 @@ resolve_tool_columns <- function(df, tool = c("pharokka", "phold", "phynteny", "
   df
 }
 
+#' Helper to parse locus_tag to protein_id mapping from Phynteny GenBank file
+#'
+#' @param gbk_path Path to phynteny.gbk file.
+#' @return Named character vector where names are protein_ids (e.g. "609_0") and values are locus_tags.
+parse_phynteny_gbk_map <- function(gbk_path) {
+  if (is.null(gbk_path) || !file.exists(gbk_path)) return(character(0))
+  lines <- readLines(gbk_path, warn = FALSE)
+  if (length(lines) == 0) return(character(0))
+
+  locus_tags <- character(0)
+  protein_ids <- character(0)
+  cur_locus <- NA_character_
+  cur_protein <- NA_character_
+  in_cds <- FALSE
+
+  for (line in lines) {
+    if (grepl("^\\s*CDS\\s+", line)) {
+      if (in_cds && !is.na(cur_locus)) {
+        locus_tags <- c(locus_tags, cur_locus)
+        protein_ids <- c(protein_ids, if (!is.na(cur_protein)) cur_protein else cur_locus)
+      }
+      in_cds <- TRUE
+      cur_locus <- NA_character_
+      cur_protein <- NA_character_
+    } else if (in_cds && (grepl("^ORIGIN", line) || grepl("^\\s{0,4}[A-Za-z]", line))) {
+      if (!is.na(cur_locus)) {
+        locus_tags <- c(locus_tags, cur_locus)
+        protein_ids <- c(protein_ids, if (!is.na(cur_protein)) cur_protein else cur_locus)
+      }
+      in_cds <- FALSE
+      cur_locus <- NA_character_
+      cur_protein <- NA_character_
+    } else if (in_cds) {
+      if (grepl("/locus_tag=", line)) {
+        cur_locus <- sub('.*?/locus_tag="([^"]+)".*', "\\1", line)
+      }
+      if (grepl("/protein_id=", line)) {
+        cur_protein <- sub('.*?/protein_id="([^"]+)".*', "\\1", line)
+      }
+    }
+  }
+
+  if (in_cds && !is.na(cur_locus)) {
+    locus_tags <- c(locus_tags, cur_locus)
+    protein_ids <- c(protein_ids, if (!is.na(cur_protein)) cur_protein else cur_locus)
+  }
+
+  if (length(protein_ids) > 0) {
+    names(locus_tags) <- protein_ids
+  }
+  locus_tags
+}
+
 #' Parse Simple FASTA File to Named Vector
 #'
 #' @param filepath Path to FASTA file.
@@ -83,12 +146,114 @@ parse_simple_fasta <- function(filepath) {
   seqs
 }
 
+#' Infer Phage Genome Topology from CheckV and Pharokka Outputs
+#'
+#' @description
+#' Determines whether a PHANTOM isolate genome is `"circular"`, `"linear"`, or
+#' `"unknown"` by inspecting CheckV terminal repeat / topology fields
+#' (`quality_summary.tsv`, `completeness.tsv`, `complete_genomes.tsv`) and
+#' `pharokka.gbk` `LOCUS` lines.
+#'
+#' @param iso_dir Path to the PHANTOM isolate directory.
+#' @param q_row Optional 1-row data.frame from CheckV `quality_summary.tsv`.
+#' @param c_row Optional 1-row data.frame from CheckV `completeness.tsv` or `complete_genomes.tsv`.
+#' @return Character scalar: `"circular"`, `"linear"`, or `"unknown"`.
+infer_phantom_topology <- function(iso_dir, q_row = NULL, c_row = NULL) {
+  topo_cols <- c("completeness_method", "prediction_type", "termini", "topology")
+  checkv_pattern <- "\\b(DTR|ITR|circular)\\b"
+
+  has_circular_checkv <- function(row_df) {
+    if (is.null(row_df) || !is.data.frame(row_df) || nrow(row_df) == 0) {
+      return(FALSE)
+    }
+    cols <- intersect(topo_cols, colnames(row_df))
+    for (col in cols) {
+      val <- as.character(row_df[[col]][1])
+      if (!is.na(val) && nzchar(trimws(val)) &&
+          grepl(checkv_pattern, val, ignore.case = TRUE, perl = TRUE)) {
+        return(TRUE)
+      }
+    }
+    FALSE
+  }
+
+  has_linear_checkv <- function(row_df) {
+    if (is.null(row_df) || !is.data.frame(row_df) || nrow(row_df) == 0) {
+      return(FALSE)
+    }
+    if ("topology" %in% colnames(row_df)) {
+      val <- as.character(row_df[["topology"]][1])
+      if (!is.na(val) && tolower(trimws(val)) == "linear") {
+        return(TRUE)
+      }
+    }
+    FALSE
+  }
+
+  if (has_circular_checkv(q_row) || has_circular_checkv(c_row)) {
+    return("circular")
+  }
+
+  has_dir <- !is.null(iso_dir) && length(iso_dir) == 1 && !is.na(iso_dir) &&
+    nzchar(iso_dir) && dir.exists(iso_dir)
+
+  cg_row <- NULL
+  gbk_tokens <- character(0)
+
+  if (has_dir) {
+    cg_file <- file.path(iso_dir, "checkv", "complete_genomes.tsv")
+    if (!file.exists(cg_file)) {
+      cg_candidates <- list.files(iso_dir, pattern = "^complete_genomes\\.tsv$", full.names = TRUE, recursive = TRUE)
+      if (length(cg_candidates) > 0) cg_file <- cg_candidates[1]
+    }
+    if (file.exists(cg_file)) {
+      raw_cg <- tryCatch(utils::read.delim(cg_file, stringsAsFactors = FALSE), error = function(e) NULL)
+      if (!is.null(raw_cg) && nrow(raw_cg) > 0) {
+        cg_row <- raw_cg[1, , drop = FALSE]
+        if (!is.null(q_row) && "contig_id" %in% colnames(q_row) && "contig_id" %in% colnames(raw_cg)) {
+          idx <- which(as.character(raw_cg$contig_id) == as.character(q_row$contig_id[1]))
+          if (length(idx) > 0) cg_row <- raw_cg[idx[1], , drop = FALSE]
+        }
+        if (has_circular_checkv(cg_row)) {
+          return("circular")
+        }
+      }
+    }
+
+    gbk_file <- file.path(iso_dir, "pharokka", "pharokka.gbk")
+    if (!file.exists(gbk_file)) {
+      gbk_candidates <- list.files(iso_dir, pattern = "^pharokka\\.gbk$", full.names = TRUE, recursive = TRUE)
+      if (length(gbk_candidates) > 0) gbk_file <- gbk_candidates[1]
+    }
+    if (file.exists(gbk_file)) {
+      lines <- tryCatch(readLines(gbk_file, warn = FALSE), error = function(e) character(0))
+      locus_lines <- grep("^LOCUS\\b", lines, value = TRUE)
+      if (length(locus_lines) > 0) {
+        gbk_tokens <- unlist(strsplit(trimws(locus_lines), "\\s+"))
+        if (any(tolower(gbk_tokens) == "circular")) {
+          return("circular")
+        }
+      }
+    }
+  }
+
+  if (has_linear_checkv(q_row) || has_linear_checkv(c_row) || has_linear_checkv(cg_row)) {
+    return("linear")
+  }
+  if (any(tolower(gbk_tokens) == "linear")) {
+    return("linear")
+  }
+
+  "unknown"
+}
+
 #' Ingest PHANTOM Pipeline Run Directory
 #'
 #' @description
 #' Reads PHANTOM Snakemake output directories (supporting either a single-isolate
 #' folder or a parent batch folder containing multiple isolates). Parses
-#' Pharokka merged CDS annotations, Phold structural predictions, DefenseFinder
+#' Pharokka merged CDS annotations, Phold structural predictions, Phynteny
+#' syntenic functional categories, CheckV quality summary metrics, DefenseFinder
 #' systems, and CARD/VFDB safety screening flags.
 #'
 #' @param run_dir Relative or absolute path to PHANTOM run directory.
@@ -133,6 +298,7 @@ ingest_phantom_dir <- function(run_dir) {
   all_annotations <- list()
   all_safety <- list()
   all_gc <- list()
+  all_gene_predictions <- list()
 
   for (iso_dir in isolate_dirs) {
     iso_name <- basename(iso_dir)
@@ -142,6 +308,7 @@ ingest_phantom_dir <- function(run_dir) {
     length_bp <- 50000L
     gc_content <- 0.50
     organism <- paste("Phage isolate", iso_name)
+    parsed_gbk <- NULL
 
     # Check for pharokka.gbk first
     gbk_file <- file.path(iso_dir, "pharokka", "pharokka.gbk")
@@ -168,6 +335,94 @@ ingest_phantom_dir <- function(run_dir) {
       }
     }
 
+    # If parsed_gbk generated gc_tracks earlier, ensure phage_id matches canonical iso_name
+    if (!is.null(parsed_gbk) && nrow(parsed_gbk$gc_tracks) > 0) {
+      all_gc[[length(all_gc)]]$phage_id <- iso_name
+    }
+
+    # Parse CheckV quality metrics if available
+    checkv_quality <- NA_character_
+    checkv_completeness <- NA_real_
+    checkv_kmer_freq <- NA_real_
+    checkv_notes <- NA_character_
+    q_row <- NULL
+    c_row <- NULL
+
+    checkv_q_file <- file.path(iso_dir, "checkv", "quality_summary.tsv")
+    if (!file.exists(checkv_q_file)) {
+      candidates <- list.files(iso_dir, pattern = "quality_summary\\.tsv$", full.names = TRUE, recursive = TRUE)
+      if (length(candidates) > 0) checkv_q_file <- candidates[1]
+    }
+
+    checkv_c_file <- file.path(iso_dir, "checkv", "completeness.tsv")
+    if (!file.exists(checkv_c_file)) {
+      candidates <- list.files(iso_dir, pattern = "completeness\\.tsv$", full.names = TRUE, recursive = TRUE)
+      if (length(candidates) > 0) checkv_c_file <- candidates[1]
+    }
+
+    if (file.exists(checkv_q_file)) {
+      raw_q <- tryCatch(utils::read.delim(checkv_q_file, stringsAsFactors = FALSE), error = function(e) NULL)
+      if (!is.null(raw_q) && nrow(raw_q) > 0) {
+        # Match contig / isolate row if possible, else take first row
+        q_row <- if ("contig_id" %in% colnames(raw_q) && any(as.character(raw_q$contig_id) == as.character(iso_name))) {
+          raw_q[which(as.character(raw_q$contig_id) == as.character(iso_name))[1], ]
+        } else {
+          raw_q[1, ]
+        }
+
+        if ("checkv_quality" %in% colnames(q_row) && nzchar(trimws(as.character(q_row$checkv_quality)))) {
+          checkv_quality <- trimws(as.character(q_row$checkv_quality))
+        }
+        if ("completeness" %in% colnames(q_row) && !is.na(q_row$completeness)) {
+          checkv_completeness <- as.numeric(q_row$completeness)
+        }
+        if ("kmer_freq" %in% colnames(q_row) && !is.na(q_row$kmer_freq)) {
+          checkv_kmer_freq <- as.numeric(q_row$kmer_freq)
+        }
+        if ("contig_length" %in% colnames(q_row) && !is.na(q_row$contig_length) && length_bp == 50000L) {
+          length_bp <- as.integer(q_row$contig_length)
+        }
+
+        # Build informative checkv summary notes
+        cv_fields <- c(
+          if (!is.na(checkv_quality)) paste0("Quality: ", checkv_quality) else NULL,
+          if (!is.na(checkv_completeness)) sprintf("Completeness: %.2f%%", checkv_completeness) else NULL,
+          if ("completeness_method" %in% colnames(q_row) && nzchar(trimws(as.character(q_row$completeness_method))))
+            paste0("Method: ", trimws(as.character(q_row$completeness_method))) else NULL,
+          if ("contamination" %in% colnames(q_row) && !is.na(q_row$contamination))
+            sprintf("Contamination: %s", q_row$contamination) else NULL,
+          if ("miuvig_quality" %in% colnames(q_row) && nzchar(trimws(as.character(q_row$miuvig_quality))))
+            paste0("MIUVIG: ", trimws(as.character(q_row$miuvig_quality))) else NULL
+        )
+        if (length(cv_fields) > 0) {
+          checkv_notes <- paste0("[CheckV] ", paste(cv_fields, collapse = " | "))
+        }
+      }
+    }
+
+    if (is.na(checkv_completeness) && file.exists(checkv_c_file)) {
+      raw_c <- tryCatch(utils::read.delim(checkv_c_file, stringsAsFactors = FALSE), error = function(e) NULL)
+      if (!is.null(raw_c) && nrow(raw_c) > 0) {
+        c_row <- if ("contig_id" %in% colnames(raw_c) && any(as.character(raw_c$contig_id) == as.character(iso_name))) {
+          raw_c[which(as.character(raw_c$contig_id) == as.character(iso_name))[1], ]
+        } else {
+          raw_c[1, ]
+        }
+        comp_val <- if ("aai_completeness" %in% colnames(c_row)) {
+          as.numeric(c_row$aai_completeness)
+        } else if ("completeness" %in% colnames(c_row)) {
+          as.numeric(c_row$completeness)
+        } else NA_real_
+        if (!is.na(comp_val)) checkv_completeness <- comp_val
+        if (is.na(checkv_kmer_freq) && "kmer_freq" %in% colnames(c_row)) {
+          checkv_kmer_freq <- as.numeric(c_row$kmer_freq)
+        }
+        if (is.na(checkv_notes) && !is.na(checkv_completeness)) {
+          checkv_notes <- sprintf("[CheckV] Completeness: %.2f%%", checkv_completeness)
+        }
+      }
+    }
+
     phage_row <- data.frame(
       phage_id = iso_name,
       run_id = run_id,
@@ -175,9 +430,13 @@ ingest_phantom_dir <- function(run_dir) {
       organism = organism,
       length_bp = length_bp,
       gc_content = gc_content,
-      topology = "linear",
+      topology = infer_phantom_topology(iso_dir, q_row = q_row, c_row = c_row),
       source_type = "phantom",
       source_file = basename(iso_dir),
+      checkv_quality = checkv_quality,
+      checkv_completeness = checkv_completeness,
+      kmer_freq = checkv_kmer_freq,
+      notes = checkv_notes,
       stringsAsFactors = FALSE
     )
     all_phages[[length(all_phages) + 1]] <- phage_row
@@ -253,6 +512,7 @@ ingest_phantom_dir <- function(run_dir) {
           bitscore = NA_real_,
           confidence_score = 1.0,
           is_primary = 1L,
+          notes = NA_character_,
           stringsAsFactors = FALSE
         )
         all_annotations[[length(all_annotations) + 1]] <- annot_df
@@ -309,6 +569,34 @@ ingest_phantom_dir <- function(run_dir) {
       if (!is.null(raw_ph) && nrow(raw_ph) > 0) {
         clean_ph <- resolve_tool_columns(raw_ph, tool = "phold")
         if ("locus_tag" %in% colnames(clean_ph)) {
+          n_ph <- nrow(clean_ph)
+          is_valid_val <- function(x) {
+            !is.na(x) && nzchar(trimws(as.character(x))) && !(trimws(as.character(x)) %in% c("NA", "None", "none"))
+          }
+          ph_notes <- vapply(seq_len(n_ph), function(i) {
+            parts <- character(0)
+            if ("tophit_protein" %in% colnames(clean_ph) && is_valid_val(clean_ph$tophit_protein[i])) {
+              parts <- c(parts, paste0("Hit: ", trimws(as.character(clean_ph$tophit_protein[i]))))
+            }
+            if ("annotation_source" %in% colnames(clean_ph) && is_valid_val(clean_ph$annotation_source[i])) {
+              parts <- c(parts, paste0("Source: ", trimws(as.character(clean_ph$annotation_source[i]))))
+            }
+            if ("fident" %in% colnames(clean_ph) && is_valid_val(clean_ph$fident[i])) {
+              parts <- c(parts, paste0("Ident: ", trimws(as.character(clean_ph$fident[i]))))
+            }
+            if ("prostt5_confidence" %in% colnames(clean_ph) && is_valid_val(clean_ph$prostt5_confidence[i])) {
+              parts <- c(parts, paste0("ProstT5: ", trimws(as.character(clean_ph$prostt5_confidence[i]))))
+            }
+            if (length(parts) > 0) paste0("[Phold] ", paste(parts, collapse = " | ")) else NA_character_
+          }, character(1))
+
+          ph_conf <- if ("prostt5_confidence" %in% colnames(clean_ph)) {
+            raw_p5 <- suppressWarnings(as.numeric(clean_ph$prostt5_confidence))
+            ifelse(!is.na(raw_p5), pmin(1.0, pmax(0.0, raw_p5 / 100)), 1.0)
+          } else {
+            rep(1.0, n_ph)
+          }
+
           annot_ph <- data.frame(
             locus_tag = clean_ph$locus_tag,
             tool_source = "phold",
@@ -317,11 +605,121 @@ ingest_phantom_dir <- function(run_dir) {
             phrog_category = if ("phrog_category" %in% colnames(clean_ph)) clean_ph$phrog_category else "unknown function",
             evalue = if ("evalue" %in% colnames(clean_ph)) as.numeric(clean_ph$evalue) else NA_real_,
             bitscore = if ("bitscore" %in% colnames(clean_ph)) as.numeric(clean_ph$bitscore) else NA_real_,
-            confidence_score = 1.0,
+            confidence_score = ph_conf,
             is_primary = 0L,
+            notes = ph_notes,
             stringsAsFactors = FALSE
           )
           all_annotations[[length(all_annotations) + 1]] <- annot_ph
+        }
+      }
+    }
+
+    # 5. Parse Phynteny Output (Secondary Annotations)
+    phynteny_file <- file.path(iso_dir, "phynteny", "phynteny.tsv")
+    if (!file.exists(phynteny_file)) {
+      candidates <- list.files(iso_dir, pattern = "phynteny.*\\.(tsv|csv)$", full.names = TRUE, recursive = TRUE)
+      if (length(candidates) > 0) phynteny_file <- candidates[1]
+    }
+    if (file.exists(phynteny_file)) {
+      raw_py <- tryCatch(utils::read.delim(phynteny_file, stringsAsFactors = FALSE), error = function(e) NULL)
+      if (!is.null(raw_py) && nrow(raw_py) > 0) {
+        clean_py <- resolve_tool_columns(raw_py, tool = "phynteny")
+
+        # Map locus_tag:
+        # Strategy A: Check phynteny.gbk mapping
+        py_gbk <- file.path(iso_dir, "phynteny", "phynteny.gbk")
+        if (!file.exists(py_gbk)) {
+          py_gbk_cand <- list.files(iso_dir, pattern = "phynteny.*\\.(gbk|gb)$", full.names = TRUE, recursive = TRUE)
+          if (length(py_gbk_cand) > 0) py_gbk <- py_gbk_cand[1]
+        }
+        gbk_map <- if (file.exists(py_gbk)) parse_phynteny_gbk_map(py_gbk) else character(0)
+
+        mapped_locus <- character(nrow(clean_py))
+
+        # Check if locus_tag in clean_py is already an actual locus_tag in clean_p
+        has_clean_p <- exists("clean_p") && !is.null(clean_p) && ("locus_tag" %in% colnames(clean_p))
+        if ("locus_tag" %in% colnames(clean_py) && has_clean_p && all(clean_py$locus_tag %in% clean_p$locus_tag)) {
+          mapped_locus <- clean_py$locus_tag
+        } else if (length(gbk_map) > 0 && "locus_tag" %in% colnames(clean_py) && any(clean_py$locus_tag %in% names(gbk_map))) {
+          mapped_locus <- ifelse(clean_py$locus_tag %in% names(gbk_map), gbk_map[clean_py$locus_tag], clean_py$locus_tag)
+        } else if (has_clean_p && all(c("start_pos", "end_pos", "strand") %in% colnames(clean_py))) {
+          # Strategy B: Coordinate matching against clean_p
+          # clean_p coordinates are 0-based: start_pos (0-based) and end_pos (1-based)
+          py_strand_clean <- ifelse(clean_py$strand %in% c("-", "-1"), -1L, 1L)
+          py_key <- paste(clean_py$start_pos, clean_py$end_pos, py_strand_clean, sep = "_")
+          p_key <- paste(clean_p$start_pos, clean_p$end_pos, clean_p$strand, sep = "_")
+          match_idx <- match(py_key, p_key)
+          mapped_locus <- ifelse(!is.na(match_idx), clean_p$locus_tag[match_idx], NA_character_)
+        }
+
+        # Fallback Strategy C: Genome order index match if row counts align
+        if (has_clean_p && (all(is.na(mapped_locus)) || all(mapped_locus == "")) && nrow(clean_py) == nrow(clean_p)) {
+          mapped_locus <- clean_p$locus_tag
+        } else if (all(is.na(mapped_locus)) || all(mapped_locus == "")) {
+          if ("locus_tag" %in% colnames(clean_py)) {
+            mapped_locus <- clean_py$locus_tag
+          }
+        }
+
+        clean_py$locus_tag <- mapped_locus
+
+        # Filter to rows that have a valid mapped locus_tag
+        valid_rows <- !is.na(clean_py$locus_tag) & nzchar(clean_py$locus_tag)
+        if (any(valid_rows)) {
+          clean_py <- clean_py[valid_rows, ]
+
+          # Standardize PHROG ID
+          phrog_ids <- if ("phrog_id" %in% colnames(clean_py)) {
+            ifelse(is.na(clean_py$phrog_id) | clean_py$phrog_id %in% c("No_PHROG", "None", "", "NA"),
+                   NA_character_,
+                   ifelse(grepl("^phrog_", clean_py$phrog_id), clean_py$phrog_id, paste0("phrog_", clean_py$phrog_id)))
+          } else NA_character_
+
+          # Categories: phynteny_category first, fallback to phrog_category
+          categories <- if ("phynteny_category" %in% colnames(clean_py)) {
+            ifelse(!is.na(clean_py$phynteny_category) & clean_py$phynteny_category != "" & clean_py$phynteny_category != "NA",
+                   clean_py$phynteny_category,
+                   if ("phrog_category" %in% colnames(clean_py)) {
+                     ifelse(!is.na(clean_py$phrog_category) & clean_py$phrog_category != "" & clean_py$phrog_category != "NA",
+                            clean_py$phrog_category,
+                            "unknown function")
+                   } else "unknown function")
+          } else if ("phrog_category" %in% colnames(clean_py)) {
+            ifelse(!is.na(clean_py$phrog_category) & clean_py$phrog_category != "" & clean_py$phrog_category != "NA",
+                   clean_py$phrog_category,
+                   "unknown function")
+          } else "unknown function"
+
+          # Confidence score (bounded between 0.0 and 1.0)
+          conf_scores <- if ("confidence_score" %in% colnames(clean_py)) {
+            suppressWarnings(as.numeric(clean_py$confidence_score))
+          } else NA_real_
+          # Clamp scores > 1 (e.g. if raw phynteny_score log-odds were supplied instead of probability)
+          conf_scores <- ifelse(!is.na(conf_scores) & conf_scores > 1.0, 1.0, conf_scores)
+          conf_scores <- ifelse(!is.na(conf_scores) & conf_scores < 0.0, 0.0, conf_scores)
+
+          # Product
+          products <- if ("product" %in% colnames(clean_py)) {
+            ifelse(is.na(clean_py$product) | clean_py$product %in% c("", "NA"),
+                   "hypothetical protein",
+                   clean_py$product)
+          } else "hypothetical protein"
+
+          annot_py <- data.frame(
+            locus_tag = clean_py$locus_tag,
+            tool_source = "phynteny",
+            product = products,
+            phrog_id = phrog_ids,
+            phrog_category = categories,
+            evalue = NA_real_,
+            bitscore = NA_real_,
+            confidence_score = conf_scores,
+            is_primary = 0L,
+            notes = NA_character_,
+            stringsAsFactors = FALSE
+          )
+          all_annotations[[length(all_annotations) + 1]] <- annot_py
         }
       }
     }
@@ -372,6 +770,24 @@ ingest_phantom_dir <- function(run_dir) {
         )
       }
     }
+
+    # 7. Parse optional GeneMarkS / GeneMarkS-2 predictions if present
+    gms_dir <- file.path(iso_dir, "genemarks")
+    if (dir.exists(gms_dir)) {
+      gms_files <- list.files(gms_dir, pattern = "\\.(gff|gff3|gtf|lst)$", full.names = TRUE, ignore.case = TRUE)
+      if (length(gms_files) > 0) {
+        ext_rank <- ifelse(grepl("\\.(gff|gff3)$", gms_files, ignore.case = TRUE), 1L,
+                    ifelse(grepl("\\.gtf$", gms_files, ignore.case = TRUE), 2L, 3L))
+        gms_file <- gms_files[order(ext_rank)][1]
+        gms_df <- tryCatch(
+          parse_genemarks_file(gms_file, phage_id = iso_name),
+          error = function(e) NULL
+        )
+        if (!is.null(gms_df) && nrow(gms_df) > 0) {
+          all_gene_predictions[[length(all_gene_predictions) + 1]] <- gms_df
+        }
+      }
+    }
   }
 
   phages_res <- if (length(all_phages) > 0) do.call(rbind, all_phages) else data.frame()
@@ -379,6 +795,7 @@ ingest_phantom_dir <- function(run_dir) {
   annotations_res <- if (length(all_annotations) > 0) do.call(rbind, all_annotations) else data.frame()
   safety_res <- if (length(all_safety) > 0) do.call(rbind, all_safety) else data.frame()
   gc_res <- if (length(all_gc) > 0) do.call(rbind, all_gc) else data.frame()
+  predictions_res <- if (length(all_gene_predictions) > 0) do.call(rbind, all_gene_predictions) else data.frame()
 
   list(
     phantom_run = run_df,
@@ -386,6 +803,7 @@ ingest_phantom_dir <- function(run_dir) {
     features = features_res,
     annotations = annotations_res,
     safety_flags = safety_res,
-    gc_tracks = gc_res
+    gc_tracks = gc_res,
+    gene_predictions = predictions_res
   )
 }

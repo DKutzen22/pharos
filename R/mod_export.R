@@ -12,17 +12,17 @@ mod_export_ui <- function(id) {
     shiny::div(
       class = "page-hero-card d-flex justify-content-between align-items-center flex-wrap gap-3",
       shiny::div(
-        shiny::h2(class = "hero-title", "Batch Sequence & Data Exporter"),
+        shiny::h2(class = "hero-title", "Export Genomes & Annotations"),
         shiny::p(class = "hero-subtitle", "Stream genomic FASTA sequences, multi-sheet Excel reports, and normalized tabular features directly from SQLite.")
       )
     ),
 
     bslib::card(
-      class = "mb-4",
+      class = "mb-4 border shadow-none",
       bslib::card_header(
         shiny::div(
           class = "card-header-title",
-          shiny::tags$span("Export Dataset Configuration")
+          shiny::tags$span("Export Options")
         )
       ),
       bslib::card_body(
@@ -31,11 +31,13 @@ mod_export_ui <- function(id) {
           col_widths = c(6, 6),
           shiny::div(
             class = "p-3 border rounded-3 bg-white mb-3",
-            shiny::tags$h6(class = "fw-bold text-main mb-3", "Select Export Format"),
+            shiny::tags$h6(class = "fw-bold text-main mb-3", "File Format"),
             shiny::radioButtons(
               ns("export_format"),
               label = NULL,
               choices = c(
+                "Standard GenBank (.gbk) - Hierarchical Annotations" = "gbk",
+                "GFF3 Features (.gff) - Hierarchical Features" = "gff",
                 "Amino Acid FASTA (.faa) - Translated CDS" = "faa",
                 "Nucleotide FASTA (.fna) - Whole Genome / CDS" = "fna",
                 "Tabular Excel (.xlsx) - Phages & Features Sheets" = "xlsx",
@@ -45,13 +47,13 @@ mod_export_ui <- function(id) {
           ),
           shiny::div(
             class = "p-3 border rounded-3 bg-white mb-3",
-            shiny::tags$h6(class = "fw-bold text-main mb-3", "Select Export Scope"),
+            shiny::tags$h6(class = "fw-bold text-main mb-3", "Export Scope"),
             shiny::radioButtons(
               ns("export_scope"),
               label = NULL,
               choices = c(
-                "Currently Active Selected Phage" = "selected",
-                "Entire Phage Catalog Database" = "all"
+                "Active Isolate Only" = "selected",
+                "All Isolates in Database" = "all"
               )
             )
           )
@@ -60,7 +62,7 @@ mod_export_ui <- function(id) {
           class = "mt-3 d-flex align-items-center gap-3",
           shiny::downloadButton(
             ns("btn_download"),
-            "Download Export Dataset",
+            "Download Files",
             class = "btn-primary btn-lg"
           ),
           shiny::tags$span(class = "text-muted fs-7", "Direct binary streaming enabled")
@@ -81,6 +83,8 @@ mod_export_server <- function(id, pool, selected_phage_id) {
     output$btn_download <- shiny::downloadHandler(
       filename = function() {
         ext <- switch(input$export_format,
+          "gbk" = "gbk",
+          "gff" = "gff",
           "faa" = "faa",
           "fna" = "fna",
           "xlsx" = "xlsx",
@@ -102,6 +106,27 @@ mod_export_server <- function(id, pool, selected_phage_id) {
         }
 
         switch(input$export_format,
+          "gbk" = {
+            # Multi-record GenBank concatenation if multiple phages
+            out_con <- file(file, open = "wt")
+            on.exit(close(out_con), add = TRUE)
+            for (pid in phage_ids) {
+              gbk_txt <- export_phage_to_genbank(pool, pid)
+              cat(gbk_txt, file = out_con)
+            }
+          },
+          "gff" = {
+            tmp_files <- character(0)
+            out_con <- file(file, open = "wt")
+            on.exit(close(out_con), add = TRUE)
+            for (pid in phage_ids) {
+              t_file <- tempfile(fileext = ".gff")
+              export_phage_to_gff3(pool, pid, output_file = t_file)
+              cat(readLines(t_file, warn = FALSE), file = out_con, sep = "\n")
+              cat("\n", file = out_con)
+              unlink(t_file)
+            }
+          },
           "faa" = stream_fasta_export(pool, phage_ids, seq_type = "aa", output_file = file),
           "fna" = stream_fasta_export(pool, phage_ids, seq_type = "nt", output_file = file),
           "xlsx" = {

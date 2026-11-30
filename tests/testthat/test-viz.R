@@ -18,6 +18,10 @@ testthat::test_that("Genome track and GC track plotters return ggplot objects", 
   p_genome <- plot_linear_genome(features_df, color_by = "phrog_category")
   testthat::expect_s3_class(p_genome, "ggplot")
 
+  colors <- get_phrog_colors()
+  testthat::expect_type(colors, "character")
+  testthat::expect_equal(colors[["head and packaging"]], "#1e40af")
+
   gc_df <- data.frame(
     window_start = c(0L, 500L),
     window_end = c(500L, 1000L),

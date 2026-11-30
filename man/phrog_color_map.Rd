@@ -10,5 +10,5 @@ phrog_color_map()
 A named character vector of hex color codes.
 }
 \description{
-Returns the immutable color mapping defined in DESIGN.md.
+Returns the immutable high-contrast color mapping defined in DESIGN.md.
 }

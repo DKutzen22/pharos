@@ -1,6 +1,7 @@
 .Rproj.user
 *.sqlite-shm
 *.sqlite-wal
+inst/extdata/pharos.sqlite
 inst/extdata/*.sqlite-shm
 inst/extdata/*.sqlite-wal
 

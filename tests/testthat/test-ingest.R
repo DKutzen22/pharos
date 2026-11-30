@@ -37,8 +37,16 @@ testthat::test_that("Circular feature origin splitting works cleanly", {
 })
 
 testthat::test_that("PHANTOM run directory ingestion parses fixtures properly", {
-  fixture_dir <- here::here("inst", "extdata", "example_data", "phantom_run_fixture")
-  testthat::skip_if_not(dir.exists(fixture_dir))
+  fixture_dir <- system.file("extdata", "example_data", "phantom_run_fixture", package = "pharos")
+  if (!nzchar(fixture_dir) || !dir.exists(fixture_dir)) {
+    candidates <- c(
+      here::here("inst", "extdata", "example_data", "phantom_run_fixture"),
+      here::here("pharos", "inst", "extdata", "example_data", "phantom_run_fixture")
+    )
+    existing <- candidates[dir.exists(candidates)]
+    fixture_dir <- if (length(existing) > 0) existing[1] else ""
+  }
+  testthat::skip_if_not(nzchar(fixture_dir) && dir.exists(fixture_dir))
 
   parsed <- ingest_phantom_dir(fixture_dir)
   testthat::expect_equal(nrow(parsed$phages), 1)
@@ -80,4 +88,255 @@ testthat::test_that("Reverse-strand features with start > stop are normalized to
   testthat::expect_equal(rev_f$start_pos, 1825L)
   testthat::expect_equal(rev_f$end_pos, 2926L)
   testthat::expect_equal(rev_f$strand, -1L)
+})
+
+testthat::test_that("Ingest PHANTOM directory parses Phynteny and CheckV outputs", {
+  # Create a mock isolate directory with Pharokka, Phynteny, and CheckV
+  tmp_iso <- file.path(tempdir(), "test_iso_phantom_full")
+  dir.create(file.path(tmp_iso, "pharokka"), recursive = TRUE, showWarnings = FALSE)
+  dir.create(file.path(tmp_iso, "phynteny"), recursive = TRUE, showWarnings = FALSE)
+  dir.create(file.path(tmp_iso, "checkv"), recursive = TRUE, showWarnings = FALSE)
+  on.exit(unlink(tmp_iso, recursive = TRUE), add = TRUE)
+
+  # Write mock Pharokka TSV
+  mock_pharokka <- data.frame(
+    gene = c("CDS_0001", "CDS_0002"),
+    start = c(100, 1500),
+    stop = c(1200, 2400),
+    strand = c("+", "-"),
+    phrog = c("254", "4100"),
+    annot = c("terminase", "hypothetical protein"),
+    category = c("head and packaging", "unknown function"),
+    stringsAsFactors = FALSE
+  )
+  write.table(mock_pharokka, file.path(tmp_iso, "pharokka", "pharokka_cds_final_merged_output.tsv"),
+              sep = "\t", row.names = FALSE, quote = FALSE)
+
+  # Write mock Phynteny TSV
+  mock_phynteny <- data.frame(
+    ID = c("iso_0", "iso_1"),
+    start = c(99, 1499),
+    end = c(1200, 2400),
+    strand = c("+", "-"),
+    phrog_id = c("254", "4100"),
+    phrog_category = c("head and packaging", "unknown function"),
+    phynteny_category = c("NA", "DNA, RNA and nucleotide metabolism"),
+    phynteny_score = c("NA", "2.4427"),
+    phynteny_confidence = c("NA", "0.8500"),
+    phage = c("test_iso", "test_iso"),
+    stringsAsFactors = FALSE
+  )
+  write.table(mock_phynteny, file.path(tmp_iso, "phynteny", "phynteny.tsv"),
+              sep = "\t", row.names = FALSE, quote = FALSE)
+
+  # Write mock CheckV quality_summary.tsv
+  mock_checkv <- data.frame(
+    contig_id = "test_iso_phantom_full",
+    contig_length = 52000L,
+    provirus = "No",
+    proviral_length = NA,
+    gene_count = 55L,
+    viral_genes = 50L,
+    host_genes = 0L,
+    checkv_quality = "High-quality",
+    miuvig_quality = "High-quality",
+    completeness = 99.64,
+    completeness_method = "AAI-based",
+    contamination = 0.0,
+    kmer_freq = 1.0,
+    warnings = "",
+    stringsAsFactors = FALSE
+  )
+  write.table(mock_checkv, file.path(tmp_iso, "checkv", "quality_summary.tsv"),
+              sep = "\t", row.names = FALSE, quote = FALSE)
+
+  parsed <- ingest_phantom_dir(tmp_iso)
+
+  # Verify CheckV quality metrics in phages table
+  testthat::expect_equal(nrow(parsed$phages), 1)
+  testthat::expect_equal(parsed$phages$checkv_quality[1], "High-quality")
+  testthat::expect_equal(parsed$phages$checkv_completeness[1], 99.64)
+  testthat::expect_equal(parsed$phages$kmer_freq[1], 1.0)
+  testthat::expect_true(grepl("CheckV", parsed$phages$notes[1]))
+
+  # Verify Phynteny annotations
+  py_annot <- parsed$annotations[parsed$annotations$tool_source == "phynteny", ]
+  testthat::expect_equal(nrow(py_annot), 2)
+  testthat::expect_equal(py_annot$locus_tag, c("CDS_0001", "CDS_0002"))
+  testthat::expect_equal(py_annot$is_primary, c(0L, 0L))
+  testthat::expect_equal(py_annot$phrog_id, c("phrog_254", "phrog_4100"))
+  testthat::expect_equal(py_annot$phrog_category, c("head and packaging", "DNA, RNA and nucleotide metabolism"))
+  testthat::expect_true(is.na(py_annot$confidence_score[1]))
+  testthat::expect_equal(py_annot$confidence_score[2], 0.85)
+})
+
+testthat::test_that("infer_phantom_topology detects CheckV DTR/ITR and pharokka.gbk circularity", {
+  # 1. CheckV completeness_method containing "DTR (high-confidence)" -> "circular"
+  tmp_dtr <- file.path(tempdir(), "test_topo_dtr")
+  dir.create(tmp_dtr, recursive = TRUE, showWarnings = FALSE)
+  on.exit(unlink(tmp_dtr, recursive = TRUE), add = TRUE)
+
+  q_dtr <- data.frame(
+    contig_id = "iso_dtr",
+    completeness_method = "DTR (high-confidence)",
+    stringsAsFactors = FALSE
+  )
+  testthat::expect_equal(infer_phantom_topology(tmp_dtr, q_row = q_dtr), "circular")
+
+  # 2. CheckV prediction_type = "ITR" -> "circular"
+  c_itr <- data.frame(
+    contig_id = "iso_itr",
+    prediction_type = "ITR",
+    stringsAsFactors = FALSE
+  )
+  testthat::expect_equal(infer_phantom_topology(tmp_dtr, c_row = c_itr), "circular")
+
+  # 3. pharokka.gbk LOCUS line containing circular (when CheckV is absent/linear) -> "circular"
+  tmp_gbk <- file.path(tempdir(), "test_topo_gbk")
+  dir.create(file.path(tmp_gbk, "pharokka"), recursive = TRUE, showWarnings = FALSE)
+  on.exit(unlink(tmp_gbk, recursive = TRUE), add = TRUE)
+
+  writeLines(
+    c(
+      "LOCUS       phage_circ             45000 bp    DNA     circular PHG 01-JAN-2026",
+      "DEFINITION  Mock circular phage.",
+      "//"
+    ),
+    file.path(tmp_gbk, "pharokka", "pharokka.gbk")
+  )
+  q_lin <- data.frame(
+    contig_id = "phage_circ",
+    completeness_method = "AAI-based",
+    stringsAsFactors = FALSE
+  )
+  testthat::expect_equal(infer_phantom_topology(tmp_gbk, q_row = q_lin), "circular")
+
+  # 4. pharokka.gbk LOCUS line explicitly stating linear -> "linear"
+  tmp_lin <- file.path(tempdir(), "test_topo_lin")
+  dir.create(file.path(tmp_lin, "pharokka"), recursive = TRUE, showWarnings = FALSE)
+  on.exit(unlink(tmp_lin, recursive = TRUE), add = TRUE)
+
+  writeLines(
+    c(
+      "LOCUS       phage_lin              45000 bp    DNA     linear   PHG 01-JAN-2026",
+      "DEFINITION  Mock linear phage.",
+      "//"
+    ),
+    file.path(tmp_lin, "pharokka", "pharokka.gbk")
+  )
+  testthat::expect_equal(infer_phantom_topology(tmp_lin, q_row = q_lin), "linear")
+
+  # 5. Neither CheckV nor pharokka.gbk specifies topology -> "unknown"
+  tmp_unk <- file.path(tempdir(), "test_topo_unk")
+  dir.create(tmp_unk, recursive = TRUE, showWarnings = FALSE)
+  on.exit(unlink(tmp_unk, recursive = TRUE), add = TRUE)
+
+  testthat::expect_equal(infer_phantom_topology(tmp_unk, q_row = q_lin), "unknown")
+})
+
+testthat::test_that("Phold column aliases, notes, and normalized confidence_score are preserved in SQLite", {
+  phold_raw <- data.frame(
+    cds_id = c("CDS_0001", "CDS_0002"),
+    phold_product = c("terminase large subunit", "hypothetical protein"),
+    phold_phrog = c("254", "No_PHROG"),
+    phold_category = c("head and packaging", "unknown function"),
+    foldseek_target = c("YP_001234.1", "NA"),
+    annotation_method = c("foldseek", "prostt5"),
+    pident = c(64.5, NA),
+    plddt = c(91.2, 42.0),
+    stringsAsFactors = FALSE
+  )
+
+  resolved <- resolve_tool_columns(phold_raw, tool = "phold")
+  testthat::expect_true(all(c("tophit_protein", "prostt5_confidence", "fident", "annotation_source") %in% colnames(resolved)))
+  testthat::expect_equal(resolved$tophit_protein[1], "YP_001234.1")
+  testthat::expect_equal(resolved$prostt5_confidence, c(91.2, 42.0))
+
+  tmp_iso <- file.path(tempdir(), "test_iso_phold_sqlite")
+  dir.create(file.path(tmp_iso, "pharokka"), recursive = TRUE, showWarnings = FALSE)
+  dir.create(file.path(tmp_iso, "phold"), recursive = TRUE, showWarnings = FALSE)
+  on.exit(unlink(tmp_iso, recursive = TRUE), add = TRUE)
+
+  mock_pharokka <- data.frame(
+    gene = c("CDS_0001", "CDS_0002"),
+    start = c(100, 1500),
+    stop = c(1200, 2400),
+    strand = c("+", "-"),
+    phrog = c("254", "No_PHROG"),
+    annot = c("terminase", "hypothetical protein"),
+    category = c("head and packaging", "unknown function"),
+    stringsAsFactors = FALSE
+  )
+  write.table(mock_pharokka, file.path(tmp_iso, "pharokka", "pharokka_cds_final_merged_output.tsv"),
+              sep = "\t", row.names = FALSE, quote = FALSE)
+
+  mock_phold <- data.frame(
+    cds_id = c("CDS_0001", "CDS_0002"),
+    phold_product = c("terminase large subunit", "hypothetical protein"),
+    phold_phrog = c("phrog_254", "No_PHROG"),
+    phold_category = c("head and packaging", "unknown function"),
+    tophit_protein = c("YP_009999.1", ""),
+    annotation_source = c("foldseek", "prostt5"),
+    fident = c(78.4, NA),
+    prostt5_confidence = c(88.5, 120.0),
+    stringsAsFactors = FALSE
+  )
+  write.table(mock_phold, file.path(tmp_iso, "phold", "phold_per_cds_predictions.tsv"),
+              sep = "\t", row.names = FALSE, quote = FALSE)
+
+  parsed <- ingest_phantom_dir(tmp_iso)
+  ph_rows <- parsed$annotations[parsed$annotations$tool_source == "phold", ]
+  testthat::expect_equal(nrow(ph_rows), 2)
+  testthat::expect_true(grepl("YP_009999\\.1", ph_rows$notes[1]))
+  testthat::expect_equal(ph_rows$confidence_score, c(0.885, 1.0))
+
+  tmp_db <- tempfile(fileext = ".sqlite")
+  on.exit(unlink(tmp_db), add = TRUE)
+  pool <- get_db_pool(db_path = tmp_db)
+  on.exit(pool::poolClose(pool), add = TRUE)
+
+  db_insert_phage_transaction(
+    pool,
+    phage_df = parsed$phages,
+    features_df = parsed$features,
+    annotations_df = parsed$annotations,
+    safety_flags_df = parsed$safety_flags,
+    gc_tracks_df = parsed$gc_tracks,
+    phantom_run_df = parsed$phantom_run
+  )
+
+  db_ph <- DBI::dbGetQuery(
+    pool,
+    "SELECT f.locus_tag, a.confidence_score, a.notes
+     FROM annotations a
+     JOIN features f ON a.feature_id = f.feature_id
+     WHERE a.tool_source = 'phold'
+     ORDER BY f.locus_tag"
+  )
+  testthat::expect_equal(nrow(db_ph), 2)
+  testthat::expect_true(grepl("YP_009999\\.1", db_ph$notes[1]))
+  testthat::expect_equal(db_ph$confidence_score, c(0.885, 1.0))
+})
+
+testthat::test_that("resolve_feature_structure resolves versioned phage_id against unversioned PHANTOM folder", {
+  tmp_root <- file.path(tempdir(), "test_struct_versioned")
+  phold_dir <- file.path(tmp_root, "phantom", "Output", "MN013077", "phold")
+  dir.create(phold_dir, recursive = TRUE, showWarnings = FALSE)
+  on.exit(unlink(tmp_root, recursive = TRUE), add = TRUE)
+
+  pdb_path <- file.path(phold_dir, "YVDLDFGI_CDS_0001.pdb")
+  writeLines(c("HEADER    MOCK PHAGE PROTEIN", "ATOM      1  N   MET A   1       0.000   0.000   0.000  1.00 90.00           N", "END"), pdb_path)
+
+  old_wd <- getwd()
+  on.exit(setwd(old_wd), add = TRUE)
+  setwd(tmp_root)
+
+  res <- resolve_feature_structure(
+    locus_tag = "YVDLDFGI_CDS_0001",
+    phage_id = "MN013077.1"
+  )
+  testthat::expect_true(res$found)
+  testthat::expect_equal(res$source, "local")
+  testthat::expect_equal(res$format, "pdb")
+  testthat::expect_true(grepl("ATOM", res$data))
 })

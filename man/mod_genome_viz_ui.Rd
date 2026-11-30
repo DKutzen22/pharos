@@ -2,7 +2,7 @@
 % Please edit documentation in R/mod_genome_viz.R
 \name{mod_genome_viz_ui}
 \alias{mod_genome_viz_ui}
-\title{Interactive Genome Browser & Track Visualizer Module UI}
+\title{Interactive Genome Track Visualizer Module UI}
 \usage{
 mod_genome_viz_ui(id)
 }
@@ -10,7 +10,8 @@ mod_genome_viz_ui(id)
 \item{id}{Module namespace id.}
 }
 \description{
-Provides high-performance Gosling.js genomic visualization via shiny.gosling
-alongside CRAN-native linear tracks, supporting circular wrap-around normalization,
-multi-track stacking, and interactive gene inspection.
+Provides dedicated, high-performance genomic visualization via Gosling.js GPU tracks
+alongside CRAN-native linear ggplot tracks, supporting circular wrap-around normalization,
+multi-track stacking (GC content, GC skew), zoom/pan controls, and clean drill-down
+links into the dedicated Protein Inspector.
 }

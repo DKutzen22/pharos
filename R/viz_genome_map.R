@@ -1,8 +1,27 @@
+#' Get High-Contrast Color Mapping for PHROG Functional Categories
+#'
+#' @description
+#' Returns the standardized high-contrast color vector for PHROG categories,
+#' ensuring WCAG AA contrast against white / alabaster viewer backgrounds.
+#'
+#' @return A named character vector of hex color codes.
+#' @export
+get_phrog_colors <- function() {
+  phrog_color_map()
+}
+
 #' Linear Phage Genome Map and GC Track Visualizers
 #'
 #' @description
 #' Generates ggplot2 and gggenes linear gene tracks colored by PHROG
 #' category, with optional safety flag callouts and sliding GC tracks.
+#'
+#' @param features_df Data.frame of features containing start_pos, end_pos, strand, feature_type, and phrog_category.
+#' @param safety_flags_df Optional data.frame of safety flags to overlay on features.
+#' @param color_by Feature coloring scheme: \code{"phrog_category"}, \code{"strand"}, or \code{"feature_type"}.
+#' @param start_pos Optional minimum genomic coordinate filter (bp).
+#' @param end_pos Optional maximum genomic coordinate filter (bp).
+#' @return A \code{ggplot} object representing the linear genome map.
 #'
 #' @importFrom ggplot2 ggplot aes geom_line geom_area scale_fill_manual theme_minimal labs coord_cartesian element_text element_line element_blank
 #' @importFrom gggenes geom_gene_arrow theme_genes
@@ -79,11 +98,16 @@ plot_linear_genome <- function(features_df,
       legend.text = ggplot2::element_text(color = "#475569", size = 8.5)
     )
 
-  if (color_by == "phrog_category" && "color_hex" %in% colnames(df)) {
-    palette_df <- unique(df[!is.na(df$fill_var) & !is.na(df$color_hex), c("fill_var", "color_hex")])
-    if (nrow(palette_df) > 0) {
-      color_map <- setNames(palette_df$color_hex, palette_df$fill_var)
-      p <- p + ggplot2::scale_fill_manual(values = color_map)
+  if (color_by == "phrog_category") {
+    if ("color_hex" %in% colnames(df)) {
+      palette_df <- unique(df[!is.na(df$fill_var) & !is.na(df$color_hex), c("fill_var", "color_hex")])
+      if (nrow(palette_df) > 0) {
+        color_map <- setNames(palette_df$color_hex, palette_df$fill_var)
+        p <- p + ggplot2::scale_fill_manual(values = color_map)
+      }
+    } else {
+      cmap <- get_phrog_colors()
+      p <- p + ggplot2::scale_fill_manual(values = cmap)
     }
   }
 

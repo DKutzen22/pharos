@@ -2,9 +2,9 @@
 % Please edit documentation in R/mod_genome_viz.R
 \name{mod_genome_viz_server}
 \alias{mod_genome_viz_server}
-\title{Interactive Genome Browser & Track Visualizer Module Server}
+\title{Interactive Genome Track Visualizer Module Server}
 \usage{
-mod_genome_viz_server(id, pool, selected_phage_id)
+mod_genome_viz_server(id, pool, selected_phage_id, selected_locus_tag = NULL)
 }
 \arguments{
 \item{id}{Module namespace id.}
@@ -12,7 +12,12 @@ mod_genome_viz_server(id, pool, selected_phage_id)
 \item{pool}{SQLite database pool.}
 
 \item{selected_phage_id}{Reactive returning active phage ID.}
+
+\item{selected_locus_tag}{Optional reactive returning locus tag to focus on.}
+}
+\value{
+Reactive returning the currently clicked or selected feature locus tag.
 }
 \description{
-Interactive Genome Browser & Track Visualizer Module Server
+Interactive Genome Track Visualizer Module Server
 }

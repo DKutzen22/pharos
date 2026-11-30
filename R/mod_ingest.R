@@ -12,25 +12,256 @@ mod_ingest_ui <- function(id) {
     shiny::div(
       class = "page-hero-card d-flex justify-content-between align-items-center flex-wrap gap-3",
       shiny::div(
-        shiny::h2(class = "hero-title", "Data Ingestion Pipeline"),
-        shiny::p(class = "hero-subtitle", "Import raw GenBank files, multi-isolate PHANTOM Snakemake pipelines, or live NCBI Entrez records.")
+        shiny::h2(class = "hero-title", "Import Sequences & Run Pipelines"),
+        shiny::p(class = "hero-subtitle", "Upload raw FASTA/FASTQ to run PHANTOM, tune biological settings, or import existing GenBank files.")
       )
     ),
 
     # Pipeline Card Tabs
     bslib::card(
-      class = "mb-4",
+      class = "mb-4 border shadow-none",
       bslib::card_header(
         shiny::div(
           class = "card-header-title",
-          shiny::tags$span("Ingestion Sources & Channels")
+          shiny::tags$span("Input Channels")
         )
       ),
       bslib::card_body(
         bslib::navset_card_tab(
           title = NULL,
+
+          # TAB 1: Run PHANTOM Directly
           bslib::nav_panel(
-            title = "Local GenBank (.gbk)",
+            title = "Run Pipeline (PHANTOM)",
+            shiny::div(
+              class = "p-3",
+              shiny::p(class = "text-muted mb-3", "Upload an assembled phage FASTA/FASTQ file. Pharos will launch PHANTOM asynchronously in the background, run Snakemake annotation rules, and automatically ingest the output into SQLite when complete."),
+              bslib::layout_columns(
+                col_widths = c(6, 6),
+                shiny::fileInput(
+                  ns("fasta_file"),
+                  "Upload Phage FASTA / FASTQ File",
+                  accept = c(".fasta", ".fa", ".fna", ".fastq", ".fq", ".gz"),
+                  width = "100%"
+                ),
+                shiny::textInput(
+                  ns("pipeline_isolate_id"),
+                  "Phage Isolate Identifier",
+                  placeholder = "Auto-inferred from filename or header (e.g. Lambda_2026)",
+                  width = "100%"
+                )
+              ),
+              bslib::layout_columns(
+                col_widths = c(4, 4, 4),
+                shiny::selectInput(
+                  ns("pipeline_program"),
+                  "Target Workflow Scope",
+                  choices = c(
+                    "Full Pipeline (Phold + Phynteny + Safety)" = "phold_phynteny",
+                    "Pharokka Only (Fast Baseline)" = "pharokka",
+                    "Phold Only (3D Structural Homology)" = "phold",
+                    "Phynteny Only (Syntenic Context)" = "phynteny"
+                  ),
+                  selected = "phold_phynteny",
+                  width = "100%"
+                ),
+                shiny::sliderInput(
+                  ns("pipeline_cores"),
+                  "CPU Cores / Threads",
+                  min = 1,
+                  max = 16,
+                  value = 4,
+                  step = 1,
+                  width = "100%"
+                ),
+                shiny::selectInput(
+                  ns("pipeline_executor"),
+                  "Execution Environment",
+                  choices = c("Local Process" = "local", "SLURM Cluster" = "slurm", "Kubernetes" = "k8s"),
+                  selected = "local",
+                  width = "100%"
+                )
+              ),
+              shiny::div(
+                class = "mt-3 d-flex align-items-center gap-3",
+                shiny::actionButton(
+                  ns("btn_start_pipeline"),
+                  "Launch Pipeline",
+                  class = "btn-primary",
+                  icon = shiny::icon("play")
+                ),
+                shiny::uiOutput(ns("pipeline_status_badge"))
+              ),
+
+              # Live Console Drawer
+              shiny::div(
+                class = "mt-4",
+                shiny::tags$label(class = "form-label fw-bold", "Execution Console & Milestone Logs"),
+                shiny::div(
+                  class = "p-3 rounded bg-dark text-light font-monospace",
+                  style = "height: 220px; overflow-y: auto; font-size: 0.85rem; border: 1px solid #334155;",
+                  shiny::verbatimTextOutput(ns("pipeline_live_logs"))
+                )
+              )
+            )
+          ),
+
+          # TAB 2: Pipeline Settings Menu (NEW)
+          bslib::nav_panel(
+            title = "Pipeline Parameters",
+            shiny::div(
+              class = "p-3",
+              shiny::p(class = "text-muted mb-3", "Dynamically tune biological cutoffs, genetic codes, e-value thresholds, and QC parameters in PHANTOM's config.yaml before triggering a run."),
+              
+              # Section 1: Pharokka Biological Controls
+              shiny::tags$h5(class = "text-primary fw-bold mt-2", "Pharokka: CDS Calling & Baseline Homology"),
+              bslib::layout_columns(
+                col_widths = c(4, 4, 4),
+                shiny::selectInput(
+                  ns("cfg_gene_predictor"),
+                  "Gene Predictor",
+                  choices = c("PHANOTATE (Phage-optimized ab initio)" = "phanotate", "Prodigal" = "prodigal"),
+                  selected = "phanotate",
+                  width = "100%"
+                ),
+                shiny::selectInput(
+                  ns("cfg_genetic_code"),
+                  "Translation Table (Genetic Code)",
+                  choices = c("11: Standard Bacterial/Archaeal/Viral" = 11, "4: Mycoplasma/Spiroplasma" = 4),
+                  selected = 11,
+                  width = "100%"
+                ),
+                shiny::textInput(
+                  ns("cfg_pharokka_evalue"),
+                  "PHROG HMM E-Value Cutoff",
+                  value = "1e-05",
+                  placeholder = "e.g. 1e-05, 1e-10",
+                  width = "100%"
+                )
+              ),
+              bslib::layout_columns(
+                col_widths = c(4, 4, 4),
+                shiny::selectInput(
+                  ns("cfg_terminase_strand"),
+                  "Terminase (terL) Orientation",
+                  choices = c("Positive (+)" = "pos", "Negative (-)" = "neg", "No re-orientation" = "none"),
+                  selected = "pos",
+                  width = "100%"
+                ),
+                shiny::checkboxInput(
+                  ns("cfg_meta_mode"),
+                  "Metagenomic Mode (Non-circular contigs)",
+                  value = FALSE
+                ),
+                shiny::checkboxInput(
+                  ns("cfg_split"),
+                  "Split multi-contig FASTA files",
+                  value = FALSE
+                )
+              ),
+              shiny::tags$hr(class = "my-3"),
+
+              # Section 2: Phold Structural Homology Controls
+              shiny::tags$h5(class = "text-primary fw-bold", "Phold: Foldseek 3D Structural Predictions"),
+              bslib::layout_columns(
+                col_widths = c(4, 4, 4),
+                shiny::textInput(
+                  ns("cfg_phold_evalue"),
+                  "Foldseek E-Value Cutoff",
+                  value = "1e-03",
+                  placeholder = "e.g. 1e-03, 1e-06",
+                  width = "100%"
+                ),
+                shiny::numericInput(
+                  ns("cfg_phold_bitscore"),
+                  "Minimum Bitscore",
+                  value = 50.0,
+                  min = 10.0,
+                  max = 500.0,
+                  step = 5.0,
+                  width = "100%"
+                ),
+                shiny::sliderInput(
+                  ns("cfg_phold_sensitivity"),
+                  "Foldseek Search Sensitivity",
+                  min = 0.1,
+                  max = 1.0,
+                  value = 0.6,
+                  step = 0.05,
+                  width = "100%"
+                )
+              ),
+              shiny::tags$hr(class = "my-3"),
+
+              # Section 3: Phynteny Transformer Controls
+              shiny::tags$h5(class = "text-primary fw-bold", "Phynteny: Syntenic Context & Transformer"),
+              bslib::layout_columns(
+                col_widths = c(6, 6),
+                shiny::sliderInput(
+                  ns("cfg_phynteny_confidence"),
+                  "Minimum Transformer Confidence Cutoff",
+                  min = 0.0,
+                  max = 1.0,
+                  value = 0.20,
+                  step = 0.05,
+                  width = "100%"
+                ),
+                shiny::selectInput(
+                  ns("cfg_phynteny_model"),
+                  "Model Category Weights",
+                  choices = c("All Pre-trained Weights" = "all"),
+                  selected = "all",
+                  width = "100%"
+                )
+              ),
+              shiny::tags$hr(class = "my-3"),
+
+              # Section 4: QC & Safety Controls
+              shiny::tags$h5(class = "text-primary fw-bold", "Quality Control & Biosafety Screening"),
+              bslib::layout_columns(
+                col_widths = c(4, 4, 4),
+                shiny::numericInput(
+                  ns("cfg_checkv_min_len"),
+                  "CheckV Minimum Contig Length (bp)",
+                  value = 1000,
+                  min = 200,
+                  max = 50000,
+                  step = 500,
+                  width = "100%"
+                ),
+                shiny::checkboxInput(
+                  ns("cfg_run_card"),
+                  "Screen for AMR Genes (CARD)",
+                  value = TRUE
+                ),
+                shiny::checkboxInput(
+                  ns("cfg_run_vfdb"),
+                  "Screen for Virulence Factors (VFDB)",
+                  value = TRUE
+                )
+              ),
+              shiny::div(
+                class = "mt-4 d-flex align-items-center gap-3",
+                shiny::actionButton(
+                  ns("btn_save_config"),
+                  "Save Parameters",
+                  class = "btn-success",
+                  icon = shiny::icon("save")
+                ),
+                shiny::actionButton(
+                  ns("btn_reset_config"),
+                  "Reset to Defaults",
+                  class = "btn-outline-secondary",
+                  icon = shiny::icon("undo")
+                ),
+                shiny::uiOutput(ns("config_save_status"))
+              )
+            )
+          ),
+
+          # TAB 3: Local GenBank
+          bslib::nav_panel(
+            title = "Upload GenBank (.gbk/.gbff)",
             shiny::div(
               class = "p-3",
               shiny::p(class = "text-muted mb-3", "Upload an annotated GenBank or GBFF file from your local workstation. The parser will extract locus tags, coordinates, translations, and sliding GC statistics."),
@@ -44,35 +275,39 @@ mod_ingest_ui <- function(id) {
                 class = "mt-3",
                 shiny::actionButton(
                   ns("btn_upload_gbk"),
-                  "Ingest GenBank File",
+                  "Import GenBank",
                   class = "btn-primary"
                 )
               )
             )
           ),
+
+          # TAB 4: Existing PHANTOM Run Directory
           bslib::nav_panel(
-            title = "PHANTOM Run Directory",
+            title = "Import Pipeline Directory",
             shiny::div(
               class = "p-3",
-              shiny::p(class = "text-muted mb-3", "Import an entire PHANTOM Snakemake execution output directory. Supports single-isolate directories or full batch multi-isolate run outputs."),
+              shiny::p(class = "text-muted mb-3", "Import an entire previously completed PHANTOM Snakemake execution output directory. Supports single-isolate directories or full batch multi-isolate run outputs."),
               shiny::textInput(
                 ns("phantom_dir"),
                 "PHANTOM Pipeline Output Directory Path",
-                placeholder = "e.g. data/runs/sample_isolate_01 or /path/to/phantom/Output",
+                placeholder = "e.g. phantom/Output/609 or /path/to/phantom/Output",
                 width = "100%"
               ),
               shiny::div(
                 class = "mt-3",
                 shiny::actionButton(
                   ns("btn_import_phantom"),
-                  "Import Pipeline Annotations",
+                  "Import Annotations",
                   class = "btn-primary"
                 )
               )
             )
           ),
+
+          # TAB 5: NCBI Entrez Query
           bslib::nav_panel(
-            title = "NCBI Entrez Query",
+            title = "Fetch from NCBI Entrez",
             shiny::div(
               class = "p-3",
               shiny::p(class = "text-muted mb-3", "Directly fetch and ingest published phage genomes from NCBI GenBank via Entrez with automated exponential backoff retry."),
@@ -95,8 +330,46 @@ mod_ingest_ui <- function(id) {
                 class = "mt-3",
                 shiny::actionButton(
                   ns("btn_fetch_ncbi"),
-                  "Fetch & Ingest from NCBI",
+                  "Fetch & Import Genome",
                   class = "btn-success"
+                )
+              )
+            )
+          ),
+
+          # TAB 6: GeneMarkS Predictions Upload
+          bslib::nav_panel(
+            title = "Upload GeneMarkS (.gff/.lst)",
+            shiny::div(
+              class = "p-3",
+              shiny::p(class = "text-muted mb-3", "Upload GeneMarkS or GeneMarkS-2 gene prediction outputs (.gff, .gff3, .gtf, or .lst) and attach them to an existing phage isolate in the database."),
+              bslib::layout_columns(
+                col_widths = c(6, 6),
+                shiny::selectInput(
+                  ns("gms_phage_id"),
+                  "Target Phage Isolate",
+                  choices = NULL,
+                  width = "100%"
+                ),
+                shiny::fileInput(
+                  ns("gms_file"),
+                  "Select GeneMarkS File (.gff / .lst)",
+                  accept = c(".gff", ".gff3", ".gtf", ".lst"),
+                  width = "100%"
+                )
+              ),
+              shiny::checkboxInput(
+                ns("gms_replace"),
+                "Replace existing predictions from the same caller",
+                value = TRUE
+              ),
+              shiny::div(
+                class = "mt-3",
+                shiny::actionButton(
+                  ns("btn_upload_gms"),
+                  "Import GeneMarkS Predictions",
+                  class = "btn-primary",
+                  icon = shiny::icon("upload")
                 )
               )
             )
@@ -118,7 +391,259 @@ mod_ingest_server <- function(id, pool) {
   shiny::moduleServer(id, function(input, output, session) {
     refresh_trigger <- shiny::reactiveVal(0)
     status_msg <- shiny::reactiveVal(NULL)
+    cfg_status_msg <- shiny::reactiveVal(NULL)
 
+    # Active Pipeline Job State
+    active_job <- shiny::reactiveVal(NULL)
+    live_log_text <- shiny::reactiveVal("Waiting for pipeline trigger...")
+
+    # Load initial config settings into inputs
+    shiny::observe({
+      cfg <- tryCatch(read_phantom_config(), error = function(e) get_default_phantom_settings())
+      s <- cfg$settings
+
+      if (!is.null(s$pharokka)) {
+        if (!is.null(s$pharokka$gene_predictor)) shiny::updateSelectInput(session, "cfg_gene_predictor", selected = s$pharokka$gene_predictor)
+        if (!is.null(s$pharokka$genetic_code)) shiny::updateSelectInput(session, "cfg_genetic_code", selected = s$pharokka$genetic_code)
+        if (!is.null(s$pharokka$evalue)) shiny::updateTextInput(session, "cfg_pharokka_evalue", value = sprintf("%g", as.numeric(s$pharokka$evalue)))
+        if (!is.null(s$pharokka$terminase_strand)) shiny::updateSelectInput(session, "cfg_terminase_strand", selected = s$pharokka$terminase_strand)
+        if (!is.null(s$pharokka$meta_mode)) shiny::updateCheckboxInput(session, "cfg_meta_mode", value = isTRUE(s$pharokka$meta_mode))
+        if (!is.null(s$pharokka$split)) shiny::updateCheckboxInput(session, "cfg_split", value = isTRUE(s$pharokka$split))
+      }
+
+      if (!is.null(s$phold)) {
+        if (!is.null(s$phold$evalue)) shiny::updateTextInput(session, "cfg_phold_evalue", value = sprintf("%g", as.numeric(s$phold$evalue)))
+        if (!is.null(s$phold$bitscore)) shiny::updateNumericInput(session, "cfg_phold_bitscore", value = as.numeric(s$phold$bitscore))
+        if (!is.null(s$phold$sensitivity)) shiny::updateSliderInput(session, "cfg_phold_sensitivity", value = as.numeric(s$phold$sensitivity))
+      }
+
+      if (!is.null(s$phynteny)) {
+        if (!is.null(s$phynteny$confidence_threshold)) shiny::updateSliderInput(session, "cfg_phynteny_confidence", value = as.numeric(s$phynteny$confidence_threshold))
+        if (!is.null(s$phynteny$model_category)) shiny::updateSelectInput(session, "cfg_phynteny_model", selected = s$phynteny$model_category)
+      }
+
+      if (!is.null(s$qc_safety)) {
+        if (!is.null(s$qc_safety$checkv_min_length)) shiny::updateNumericInput(session, "cfg_checkv_min_len", value = as.integer(s$qc_safety$checkv_min_length))
+        if (!is.null(s$qc_safety$run_card_amr)) shiny::updateCheckboxInput(session, "cfg_run_card", value = isTRUE(s$qc_safety$run_card_amr))
+        if (!is.null(s$qc_safety$run_vfdb_virulence)) shiny::updateCheckboxInput(session, "cfg_run_vfdb", value = isTRUE(s$qc_safety$run_vfdb_virulence))
+      }
+    })
+
+    # Save Settings to config.yaml
+    shiny::observeEvent(input$btn_save_config, {
+      existing_cfg <- tryCatch(read_phantom_config(), error = function(e) get_default_phantom_settings())
+      existing_gms <- if (!is.null(existing_cfg$settings$genemarks)) {
+        existing_cfg$settings$genemarks
+      } else {
+        get_default_phantom_settings()$settings$genemarks
+      }
+
+      settings_payload <- list(
+        genemarks = existing_gms,
+        pharokka = list(
+          gene_predictor = input$cfg_gene_predictor,
+          genetic_code = as.integer(input$cfg_genetic_code),
+          terminase_strand = input$cfg_terminase_strand,
+          evalue = as.numeric(input$cfg_pharokka_evalue),
+          meta_mode = isTRUE(input$cfg_meta_mode),
+          split = isTRUE(input$cfg_split)
+        ),
+        phold = list(
+          evalue = as.numeric(input$cfg_phold_evalue),
+          bitscore = as.numeric(input$cfg_phold_bitscore),
+          sensitivity = as.numeric(input$cfg_phold_sensitivity),
+          device = "cpu",
+          structures = TRUE
+        ),
+        phynteny = list(
+          confidence_threshold = as.numeric(input$cfg_phynteny_confidence),
+          model_category = input$cfg_phynteny_model
+        ),
+        qc_safety = list(
+          checkv_min_length = as.integer(input$cfg_checkv_min_len),
+          defense_finder_workers = 4L,
+          run_card_amr = isTRUE(input$cfg_run_card),
+          run_vfdb_virulence = isTRUE(input$cfg_run_vfdb)
+        )
+      )
+
+      res <- tryCatch({
+        write_phantom_config_settings(settings_payload)
+        cfg_status_msg(list(type = "success", text = "Successfully saved settings to PHANTOM config.yaml!"))
+      }, error = function(e) {
+        cfg_status_msg(list(type = "danger", text = paste0("Error writing config: ", e$message)))
+      })
+    })
+
+    # Reset Settings to Defaults
+    shiny::observeEvent(input$btn_reset_config, {
+      defaults <- get_default_phantom_settings()
+      write_phantom_config_settings(defaults$settings)
+
+      # Trigger UI update
+      s <- defaults$settings
+      shiny::updateSelectInput(session, "cfg_gene_predictor", selected = s$pharokka$gene_predictor)
+      shiny::updateSelectInput(session, "cfg_genetic_code", selected = s$pharokka$genetic_code)
+      shiny::updateTextInput(session, "cfg_pharokka_evalue", value = sprintf("%g", as.numeric(s$pharokka$evalue)))
+      shiny::updateSelectInput(session, "cfg_terminase_strand", selected = s$pharokka$terminase_strand)
+      shiny::updateCheckboxInput(session, "cfg_meta_mode", value = s$pharokka$meta_mode)
+      shiny::updateCheckboxInput(session, "cfg_split", value = s$pharokka$split)
+
+      shiny::updateTextInput(session, "cfg_phold_evalue", value = sprintf("%g", as.numeric(s$phold$evalue)))
+      shiny::updateNumericInput(session, "cfg_phold_bitscore", value = s$phold$bitscore)
+      shiny::updateSliderInput(session, "cfg_phold_sensitivity", value = s$phold$sensitivity)
+
+      shiny::updateSliderInput(session, "cfg_phynteny_confidence", value = s$phynteny$confidence_threshold)
+      shiny::updateSelectInput(session, "cfg_phynteny_model", selected = s$phynteny$model_category)
+
+      shiny::updateNumericInput(session, "cfg_checkv_min_len", value = s$qc_safety$checkv_min_length)
+      shiny::updateCheckboxInput(session, "cfg_run_card", value = s$qc_safety$run_card_amr)
+      shiny::updateCheckboxInput(session, "cfg_run_vfdb", value = s$qc_safety$run_vfdb_virulence)
+
+      cfg_status_msg(list(type = "info", text = "Reset settings to canonical defaults."))
+    })
+
+    output$config_save_status <- shiny::renderUI({
+      msg <- cfg_status_msg()
+      if (is.null(msg)) return(NULL)
+      shiny::tags$span(class = paste0("text-", msg$type, " fw-bold ms-2"), msg$text)
+    })
+
+    # Auto-infer isolate name from uploaded FASTA file
+    shiny::observeEvent(input$fasta_file, {
+      shiny::req(input$fasta_file)
+      base <- sub("\\.(fasta|fa|fna|fastq|fq|gz)$", "", input$fasta_file$name, ignore.case = TRUE)
+      base <- sub("\\.fasta$", "", base, ignore.case = TRUE)
+      clean_base <- gsub("[^A-Za-z0-9_-]", "_", base)
+      shiny::updateTextInput(session, "pipeline_isolate_id", value = clean_base)
+    })
+
+    # Start PHANTOM Job
+    shiny::observeEvent(input$btn_start_pipeline, {
+      shiny::req(input$fasta_file)
+      iso_id <- trimws(input$pipeline_isolate_id)
+      if (!nzchar(iso_id)) {
+        iso_id <- sub("\\.(fasta|fa|fna|fastq|fq|gz)$", "", input$fasta_file$name, ignore.case = TRUE)
+        iso_id <- gsub("[^A-Za-z0-9_-]", "_", iso_id)
+      }
+
+      job <- tryCatch({
+        start_phantom_job(
+          isolate_id = iso_id,
+          input_file_path = input$fasta_file$datapath,
+          cores = input$pipeline_cores,
+          executor = input$pipeline_executor,
+          program = input$pipeline_program
+        )
+      }, error = function(e) {
+        status_msg(list(type = "danger", text = paste0("Failed to launch PHANTOM: ", e$message)))
+        NULL
+      })
+
+      if (!is.null(job)) {
+        active_job(job)
+        status_msg(list(
+          type = "info",
+          text = sprintf("Started PHANTOM run for isolate '%s' (Job ID: %s).", iso_id, job$job_id)
+        ))
+      }
+    })
+
+    # Polling Timer for Active Pipeline Job
+    shiny::observe({
+      job <- active_job()
+      if (is.null(job)) return()
+
+      # If running, poll every 1000 ms
+      if (job$status == "running") {
+        shiny::invalidateLater(1000, session)
+        updated_job <- poll_phantom_job(job)
+        active_job(updated_job)
+
+        # Update Live Logs
+        logs <- read_job_log_tail(updated_job, n_lines = 40)
+        if (length(logs) > 0) {
+          live_log_text(paste(logs, collapse = "\n"))
+        }
+
+        # Check for completion
+        if (updated_job$status == "completed" && !isTRUE(updated_job$ingested)) {
+          status_msg(list(
+            type = "info",
+            text = sprintf("PHANTOM execution completed! Auto-ingesting annotations for '%s'...", updated_job$isolate_id)
+          ))
+
+          # Trigger automatic SQLite ingestion
+          tryCatch({
+            # Prefer output_dir or run_dir
+            target_dir <- if (!is.null(updated_job$output_dir)) updated_job$output_dir else updated_job$run_dir
+            manifest_file <- if (!is.null(updated_job$manifest_file)) updated_job$manifest_file else file.path(target_dir, "pharos_manifest.json")
+
+            parsed <- ingest_phantom_dir(target_dir)
+            db_insert_phage_transaction(
+              pool = pool,
+              phage_df = parsed$phages,
+              features_df = parsed$features,
+              annotations_df = parsed$annotations,
+              safety_flags_df = parsed$safety_flags,
+              gc_tracks_df = parsed$gc_tracks,
+              phantom_run_df = parsed$phantom_run,
+              gene_predictions_df = parsed$gene_predictions
+            )
+            updated_job$ingested <- TRUE
+            active_job(updated_job)
+
+            status_msg(list(
+              type = "success",
+              text = sprintf("Successfully annotated and auto-ingested '%s' into Pharos database (%d features, %d safety flags)!",
+                             updated_job$isolate_id,
+                             nrow(parsed$features),
+                             nrow(parsed$safety_flags))
+            ))
+            refresh_trigger(refresh_trigger() + 1)
+          }, error = function(e) {
+            status_msg(list(type = "warning", text = paste0("Run completed but ingestion encountered an error: ", e$message)))
+          })
+        } else if (updated_job$status == "failed") {
+          status_msg(list(
+            type = "danger",
+            text = sprintf("PHANTOM execution failed for isolate '%s'. Inspect the log console below.", updated_job$isolate_id)
+          ))
+        }
+      }
+    })
+
+    output$pipeline_live_logs <- shiny::renderText({
+      live_log_text()
+    })
+
+    output$pipeline_status_badge <- shiny::renderUI({
+      job <- active_job()
+      if (is.null(job)) {
+        return(shiny::tags$span(class = "badge bg-secondary", "Idle"))
+      }
+      if (job$status == "running") {
+        prog_pct <- if (!is.null(job$progress) && job$progress > 0) paste0(" (", round(job$progress * 100), "%)") else ""
+        stage_desc <- if (!is.null(job$current_stage) && nzchar(job$current_stage) && job$current_stage != "Initializing") {
+          job$current_stage
+        } else {
+          detect_pipeline_milestone(read_job_log_tail(job, 15))$stage
+        }
+        return(shiny::tags$span(
+          class = "badge bg-primary d-flex align-items-center gap-1",
+          shiny::tags$span(class = "spinner-border spinner-border-sm"),
+          paste0("Running: ", stage_desc, prog_pct)
+        ))
+      }
+      if (job$status == "completed") {
+        return(shiny::tags$span(class = "badge bg-success", "Completed & Ingested (100%)"))
+      }
+      if (job$status == "failed") {
+        return(shiny::tags$span(class = "badge bg-danger", "Execution Failed"))
+      }
+    })
+
+    # Tab 3: Local GenBank Upload
     shiny::observeEvent(input$btn_upload_gbk, {
       shiny::req(input$gbk_file)
       shiny::withProgress(message = "Parsing GenBank record...", {
@@ -142,6 +667,7 @@ mod_ingest_server <- function(id, pool) {
       })
     })
 
+    # Tab 4: PHANTOM Existing Run Directory Import
     shiny::observeEvent(input$btn_import_phantom, {
       shiny::req(input$phantom_dir)
       shiny::withProgress(message = "Importing PHANTOM Snakemake run...", {
@@ -154,7 +680,8 @@ mod_ingest_server <- function(id, pool) {
             annotations_df = parsed$annotations,
             safety_flags_df = parsed$safety_flags,
             gc_tracks_df = parsed$gc_tracks,
-            phantom_run_df = parsed$phantom_run
+            phantom_run_df = parsed$phantom_run,
+            gene_predictions_df = parsed$gene_predictions
           )
           status_msg(list(
             type = "success",
@@ -170,6 +697,7 @@ mod_ingest_server <- function(id, pool) {
       })
     })
 
+    # Tab 5: NCBI Entrez Query
     shiny::observeEvent(input$btn_fetch_ncbi, {
       shiny::req(input$ncbi_acc)
       shiny::withProgress(message = "Fetching from NCBI Entrez with retry wrapper...", {
@@ -200,13 +728,69 @@ mod_ingest_server <- function(id, pool) {
       })
     })
 
+    # Populate target phage isolate dropdown for GeneMarkS upload
+    shiny::observe({
+      refresh_trigger()
+      shiny::req(pool)
+      phages <- tryCatch(
+        DBI::dbGetQuery(pool, "SELECT phage_id, organism FROM phages ORDER BY phage_id ASC"),
+        error = function(e) data.frame()
+      )
+      if (nrow(phages) > 0) {
+        labels <- ifelse(
+          !is.na(phages$organism) & nzchar(phages$organism),
+          paste0(phages$phage_id, " (", phages$organism, ")"),
+          phages$phage_id
+        )
+        choices <- stats::setNames(phages$phage_id, labels)
+        curr <- shiny::isolate(input$gms_phage_id)
+        sel <- if (!is.null(curr) && nzchar(curr) && curr %in% phages$phage_id) curr else phages$phage_id[1]
+        shiny::updateSelectInput(session, "gms_phage_id", choices = choices, selected = sel)
+      } else {
+        shiny::updateSelectInput(session, "gms_phage_id", choices = character(0))
+      }
+    })
+
+    # Tab 6: Upload GeneMarkS (.gff/.lst)
+    shiny::observeEvent(input$btn_upload_gms, {
+      shiny::req(input$gms_phage_id, input$gms_file)
+      shiny::withProgress(message = "Parsing GeneMarkS predictions...", {
+        tryCatch({
+          preds <- parse_genemarks_file(
+            file_path = input$gms_file$datapath,
+            phage_id = input$gms_phage_id
+          )
+          db_insert_gene_predictions(
+            pool = pool,
+            phage_id = input$gms_phage_id,
+            predictions_df = preds,
+            replace_caller = isTRUE(input$gms_replace)
+          )
+          status_msg(list(
+            type = "success",
+            text = sprintf(
+              "Imported %d GeneMarkS predictions for isolate '%s'.",
+              nrow(preds),
+              input$gms_phage_id
+            )
+          ))
+          refresh_trigger(refresh_trigger() + 1)
+        }, error = function(e) {
+          status_msg(list(type = "danger", text = paste0("GeneMarkS import failed: ", e$message)))
+        })
+      })
+    })
+
+    output$config_save_status <- shiny::renderUI({
+      msg <- cfg_status_msg()
+      if (is.null(msg)) return(NULL)
+      ui_dismissible_alert(message = msg$text, type = msg$type, id = session$ns("cfg_alert"))
+    })
+
     output$ingest_status <- shiny::renderUI({
       msg <- status_msg()
       if (is.null(msg)) return(NULL)
-      shiny::tags$div(
-        class = paste0("alert alert-", msg$type, " mt-3 d-flex align-items-center gap-2"),
-        shiny::tags$span(msg$text)
-      )
+      ui_dismissible_alert(message = msg$text, type = msg$type, id = session$ns("ingest_alert"))
     })
 
     return(refresh_trigger)

@@ -2,7 +2,7 @@
 % Please edit documentation in R/mod_browser.R
 \name{mod_browser_ui}
 \alias{mod_browser_ui}
-\title{Phage Catalog & Features Browser Shiny Module UI}
+\title{Phage Catalog, Features Browser & Dedicated Protein Inspector Shiny Module UI}
 \usage{
 mod_browser_ui(id)
 }
@@ -10,6 +10,6 @@ mod_browser_ui(id)
 \item{id}{Module namespace id.}
 }
 \description{
-Provides an expansive, searchable Phage Catalog view with metric value boxes,
-and a dedicated full-page Features Drill-Down view styled with a modern SaaS aesthetic.
+Implements a 3-stage page workflow:
+Catalog -> Features View -> Protein Inspector
 }

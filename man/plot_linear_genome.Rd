@@ -12,6 +12,20 @@ plot_linear_genome(
   end_pos = NULL
 )
 }
+\arguments{
+\item{features_df}{Data.frame of features containing start_pos, end_pos, strand, feature_type, and phrog_category.}
+
+\item{safety_flags_df}{Optional data.frame of safety flags to overlay on features.}
+
+\item{color_by}{Feature coloring scheme: \code{"phrog_category"}, \code{"strand"}, or \code{"feature_type"}.}
+
+\item{start_pos}{Optional minimum genomic coordinate filter (bp).}
+
+\item{end_pos}{Optional maximum genomic coordinate filter (bp).}
+}
+\value{
+A \code{ggplot} object representing the linear genome map.
+}
 \description{
 Generates ggplot2 and gggenes linear gene tracks colored by PHROG
 category, with optional safety flag callouts and sliding GC tracks.

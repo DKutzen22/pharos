@@ -15,6 +15,7 @@ A list containing parsed data frames ready for db_insert_phage_transaction.
 \description{
 Reads PHANTOM Snakemake output directories (supporting either a single-isolate
 folder or a parent batch folder containing multiple isolates). Parses
-Pharokka merged CDS annotations, Phold structural predictions, DefenseFinder
+Pharokka merged CDS annotations, Phold structural predictions, Phynteny
+syntenic functional categories, CheckV quality summary metrics, DefenseFinder
 systems, and CARD/VFDB safety screening flags.
 }

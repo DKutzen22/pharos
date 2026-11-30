@@ -12,6 +12,20 @@ stream_fasta_export(
   chunk_size = 500
 )
 }
+\arguments{
+\item{pool}{A \code{pool} or \code{DBI} database connection.}
+
+\item{phage_ids}{Character vector of phage identifiers to export.}
+
+\item{seq_type}{Sequence type to export: \code{"aa"} for amino acid (default) or \code{"nt"} for nucleotide.}
+
+\item{output_file}{Path to the destination FASTA output file.}
+
+\item{chunk_size}{Number of feature records to fetch and write per streaming batch (default: 500).}
+}
+\value{
+Invisibly returns the destination \code{output_file} path.
+}
 \description{
 Streams FASTA sequences and tabular queries directly to disk in chunks,
 preventing high RAM spikes and event loop blocking in Shiny.

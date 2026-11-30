@@ -4,7 +4,17 @@
 #' Provides transactional bulk inserts and filterable query functions
 #' decoupled from Shiny reactivity.
 #'
-#' @importFrom DBI dbGetQuery dbAppendTable
+#' @param pool A \code{pool} or \code{DBI} database connection.
+#' @param phage_df A data.frame containing metadata for the phage isolate.
+#' @param features_df Optional data.frame containing genomic features/CDS coordinates.
+#' @param annotations_df Optional data.frame of functional annotations (PHROG, products).
+#' @param safety_flags_df Optional data.frame of detected virulence/resistance/toxin flags.
+#' @param gc_tracks_df Optional data.frame containing precomputed sliding-window GC statistics.
+#' @param phantom_run_df Optional data.frame containing PHANTOM execution metadata.
+#' @param gene_predictions_df Optional data.frame of ab-initio gene predictions.
+#' @return Invisibly returns \code{TRUE} upon successful transaction commit.
+#'
+#' @importFrom DBI dbGetQuery dbAppendTable dbExecute
 #' @importFrom pool poolWithTransaction
 #' @importFrom rlang .data
 #' @export
@@ -14,7 +24,8 @@ db_insert_phage_transaction <- function(pool,
                                         annotations_df = NULL,
                                         safety_flags_df = NULL,
                                         gc_tracks_df = NULL,
-                                        phantom_run_df = NULL) {
+                                        phantom_run_df = NULL,
+                                        gene_predictions_df = NULL) {
   stopifnot(!is.null(phage_df), nrow(phage_df) > 0)
 
   pool::poolWithTransaction(pool, function(con) {
@@ -61,6 +72,16 @@ db_insert_phage_transaction <- function(pool,
 
     if (!is.null(gc_tracks_df) && nrow(gc_tracks_df) > 0) {
       DBI::dbAppendTable(con, "gc_tracks", gc_tracks_df)
+    }
+
+    if (!is.null(gene_predictions_df) && nrow(gene_predictions_df) > 0) {
+      if ("prediction_id" %in% colnames(gene_predictions_df)) {
+        gene_predictions_df$prediction_id <- NULL
+      }
+      if (!("phage_id" %in% colnames(gene_predictions_df))) {
+        gene_predictions_df$phage_id <- phage_df$phage_id[1]
+      }
+      DBI::dbAppendTable(con, "gene_predictions", gene_predictions_df)
     }
   })
 
@@ -123,6 +144,7 @@ query_features_drilldown <- function(pool, phage_id, phrog_category = NULL) {
   sql <- "
     SELECT f.feature_id, f.phage_id, f.locus_tag, f.feature_type,
            f.start_pos, f.end_pos, f.strand, f.is_partial, f.gene_symbol,
+           f.nt_seq, f.aa_seq,
            COALESCE(a.product, 'hypothetical protein') AS product,
            a.phrog_id,
            COALESCE(a.phrog_category, 'unknown function') AS phrog_category,
@@ -191,4 +213,169 @@ query_features_multi <- function(pool, phage_ids) {
   ", placeholders)
 
   DBI::dbGetQuery(pool, sql, params = as.list(phage_ids))
+}
+
+#' Query All Functional Annotations for a Given Locus Tag
+#'
+#' @description
+#' Retrieves all annotations across tools (pharokka, phold, phynteny, genbank)
+#' associated with a specific locus_tag, including PHROG metadata, alignment
+#' statistics (bitscore, evalue), and confidence scores.
+#'
+#' @param pool Database pool or connection.
+#' @param locus_tag Feature locus tag identifier.
+#' @return A data.frame of annotations ordered by is_primary DESC, tool_source ASC.
+#' @export
+query_annotations_by_locus <- function(pool, locus_tag) {
+  if (is.null(locus_tag) || !nzchar(trimws(locus_tag))) {
+    return(data.frame())
+  }
+
+  sql <- "
+    SELECT a.annotation_id, a.feature_id, a.tool_source,
+           COALESCE(a.product, 'hypothetical protein') AS product,
+           a.phrog_id,
+           COALESCE(a.phrog_category, 'unknown function') AS phrog_category,
+           c.color_hex,
+           a.evalue, a.bitscore, a.confidence_score, a.is_primary,
+           f.locus_tag, f.phage_id, f.gene_symbol, f.feature_type,
+           f.start_pos, f.end_pos, f.strand, f.nt_seq, f.aa_seq
+    FROM annotations a
+    JOIN features f ON a.feature_id = f.feature_id
+    LEFT JOIN phrog_categories c ON a.phrog_category = c.category_name
+    WHERE f.locus_tag = ?
+    ORDER BY a.is_primary DESC, a.annotation_id ASC
+  "
+  DBI::dbGetQuery(pool, sql, params = list(trimws(locus_tag)))
+}
+
+#' Query Co-localized Safety Flags for a Phage Locus Tag
+#'
+#' @description
+#' Retrieves all safety alerts (AMR, virulence, toxins, defense systems)
+#' mapped to a specific phage and gene/locus tag.
+#'
+#' @param pool Database pool or connection.
+#' @param phage_id Phage identifier.
+#' @param gene_name Gene symbol or locus tag.
+#' @return A data.frame of safety flags.
+#' @export
+query_safety_flags_by_locus <- function(pool, phage_id, gene_name) {
+  if (is.null(phage_id) || !nzchar(trimws(phage_id)) ||
+      is.null(gene_name) || !nzchar(trimws(gene_name))) {
+    return(data.frame())
+  }
+
+  sql <- "
+    SELECT sf.flag_id, sf.phage_id, sf.feature_id, sf.flag_type,
+           sf.severity, sf.gene_name, sf.database_source, sf.hit_accession,
+           sf.identity_pct, sf.coverage_pct, sf.evalue, sf.description
+    FROM safety_flags sf
+    LEFT JOIN features f ON sf.feature_id = f.feature_id
+    WHERE sf.phage_id = ? AND (sf.gene_name = ? OR f.locus_tag = ?)
+    ORDER BY
+      CASE sf.severity
+        WHEN 'critical' THEN 1
+        WHEN 'warning' THEN 2
+        WHEN 'info' THEN 3
+        ELSE 4
+      END ASC,
+      sf.flag_id ASC
+  "
+  DBI::dbGetQuery(pool, sql, params = list(trimws(phage_id), trimws(gene_name), trimws(gene_name)))
+}
+
+#' Insert Ab-Initio Gene Predictions for a Phage
+#'
+#' @param pool Database pool connection.
+#' @param phage_id Phage identifier.
+#' @param predictions_df Data.frame of gene predictions matching \code{gene_predictions} columns.
+#' @param replace_caller Logical; if \code{TRUE}, deletes existing predictions for
+#'   the same \code{(phage_id, caller)} before inserting.
+#' @return Invisibly returns the number of inserted rows.
+#' @export
+db_insert_gene_predictions <- function(pool, phage_id, predictions_df, replace_caller = TRUE) {
+  stopifnot(!is.null(phage_id), nzchar(trimws(phage_id)))
+  if (is.null(predictions_df) || nrow(predictions_df) == 0) {
+    return(invisible(0L))
+  }
+
+  valid_cols <- c("phage_id", "caller", "start_pos", "end_pos", "strand",
+                  "score", "start_codon", "frame", "notes")
+  predictions_df$phage_id <- as.character(phage_id)
+  if ("prediction_id" %in% colnames(predictions_df)) {
+    predictions_df$prediction_id <- NULL
+  }
+  keep_cols <- intersect(valid_cols, colnames(predictions_df))
+  predictions_df <- predictions_df[, keep_cols, drop = FALSE]
+
+  pool::poolWithTransaction(pool, function(con) {
+    if (isTRUE(replace_caller) && "caller" %in% colnames(predictions_df)) {
+      for (clr in unique(predictions_df$caller)) {
+        DBI::dbExecute(
+          con,
+          "DELETE FROM gene_predictions WHERE phage_id = ? AND caller = ?",
+          params = list(phage_id, clr)
+        )
+      }
+    }
+    DBI::dbAppendTable(con, "gene_predictions", predictions_df)
+  })
+
+  invisible(nrow(predictions_df))
+}
+
+#' Query Ab-Initio Gene Predictions for a Phage
+#'
+#' @param pool Database pool connection.
+#' @param phage_id Phage identifier.
+#' @param caller Optional character vector of caller names to filter by.
+#' @return A \code{data.frame} of gene predictions ordered by \code{start_pos ASC}.
+#' @export
+query_gene_predictions <- function(pool, phage_id, caller = NULL) {
+  if (is.null(phage_id) || !nzchar(trimws(phage_id))) {
+    return(data.frame())
+  }
+
+  sql <- "
+    SELECT prediction_id, phage_id, caller, start_pos, end_pos, strand,
+           score, start_codon, frame, notes
+    FROM gene_predictions
+    WHERE phage_id = ?
+  "
+  params <- list(trimws(phage_id))
+
+  if (!is.null(caller) && length(caller) > 0 && !("all" %in% caller)) {
+    placeholders <- paste(rep("?", length(caller)), collapse = ", ")
+    sql <- paste0(sql, " AND caller IN (", placeholders, ")")
+    params <- c(params, as.list(caller))
+  }
+
+  sql <- paste0(sql, " ORDER BY start_pos ASC, end_pos ASC, caller ASC")
+  DBI::dbGetQuery(pool, sql, params = params)
+}
+
+#' Query Overlapping Ab-Initio Gene Predictions for a Genomic Interval
+#'
+#' @param pool Database pool connection.
+#' @param phage_id Phage identifier.
+#' @param start_pos 0-based inclusive interval start.
+#' @param end_pos 0-based exclusive interval end.
+#' @return A \code{data.frame} of overlapping gene predictions.
+#' @export
+query_overlapping_gene_predictions <- function(pool, phage_id, start_pos, end_pos) {
+  if (is.null(phage_id) || !nzchar(trimws(phage_id)) ||
+      is.null(start_pos) || is.na(start_pos) ||
+      is.null(end_pos) || is.na(end_pos)) {
+    return(data.frame())
+  }
+
+  sql <- "
+    SELECT prediction_id, phage_id, caller, start_pos, end_pos, strand,
+           score, start_codon, frame, notes
+    FROM gene_predictions
+    WHERE phage_id = ? AND start_pos < ? AND end_pos > ?
+    ORDER BY start_pos ASC, end_pos ASC, caller ASC
+  "
+  DBI::dbGetQuery(pool, sql, params = list(trimws(phage_id), as.integer(end_pos), as.integer(start_pos)))
 }

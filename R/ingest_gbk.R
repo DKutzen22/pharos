@@ -31,7 +31,13 @@ parse_genbank_record <- function(gbk_path, source_type = c("genbank", "ncbi_entr
 
   tokens <- strsplit(trimws(locus_line[1]), "\\s+")[[1]]
   phage_id <- ifelse(length(tokens) >= 2, tokens[2], basename(gbk_path))
-  topology <- if (any(grepl("circular", tokens, ignore.case = TRUE))) "circular" else "linear"
+  topology <- if (any(grepl("^circular$", tokens, ignore.case = TRUE))) {
+    "circular"
+  } else if (any(grepl("^linear$", tokens, ignore.case = TRUE))) {
+    "linear"
+  } else {
+    "unknown"
+  }
 
   # Accession & Organism
   acc_line <- grep("^ACCESSION", lines, value = TRUE)
@@ -53,7 +59,7 @@ parse_genbank_record <- function(gbk_path, source_type = c("genbank", "ncbi_entr
     end_seq_idx <- if (length(slash_idx) > 0) slash_idx[slash_idx > origin_idx[1]][1] else length(lines)
     if (!is.na(end_seq_idx) && end_seq_idx > origin_idx[1]) {
       seq_lines <- lines[(origin_idx[1] + 1):(end_seq_idx - 1)]
-      seq_clean <- gsub("[0-9\\s/]", "", paste(seq_lines, collapse = ""))
+      seq_clean <- gsub("[0-9[:space:]/]", "", paste(seq_lines, collapse = ""))
       nt_seq <- toupper(seq_clean)
     }
   }
@@ -135,9 +141,12 @@ parse_genbank_record <- function(gbk_path, source_type = c("genbank", "ncbi_entr
         # Parse qualifiers
         qual_text <- paste(trimws(qual_lines), collapse = " ")
         extract_qual <- function(tag, text) {
-          pattern <- paste0("/", tag, "=\"?([^\"/]+)\"?")
+          pattern <- paste0("/", tag, "=(?:\"([^\"]*)\"|([^/[:space:]]+))")
           reg_match <- regmatches(text, regexec(pattern, text))[[1]]
-          if (length(reg_match) >= 2) trimws(reg_match[2]) else ""
+          if (length(reg_match) >= 2) {
+            val <- if (nzchar(reg_match[2])) reg_match[2] else if (length(reg_match) >= 3) reg_match[3] else ""
+            trimws(val)
+          } else ""
         }
 
         locus_tag <- extract_qual("locus_tag", qual_text)

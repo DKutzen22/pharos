@@ -31,9 +31,13 @@ CREATE TABLE IF NOT EXISTS phages (
     organism            TEXT NOT NULL DEFAULT 'Bacteriophage',
     length_bp           INTEGER NOT NULL CHECK(length_bp > 0),
     gc_content          REAL NOT NULL CHECK(gc_content >= 0.0 AND gc_content <= 1.0),
-    topology            TEXT NOT NULL DEFAULT 'linear' CHECK(topology IN ('linear', 'circular')),
+    topology            TEXT NOT NULL DEFAULT 'unknown' CHECK(topology IN ('linear', 'circular', 'unknown')),
     source_type         TEXT NOT NULL CHECK(source_type IN ('phantom', 'genbank', 'ncbi_entrez')),
     source_file         TEXT,
+    checkv_quality      TEXT,                                 -- CheckV quality assessment
+    checkv_completeness REAL,                                 -- CheckV estimated completeness (0-100)
+    kmer_freq           REAL,                                 -- CheckV kmer frequency
+    notes               TEXT,                                 -- Optional notes or metadata JSON
     created_at          TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (run_id) REFERENCES phantom_runs(run_id) ON DELETE SET NULL
 );
@@ -75,16 +79,16 @@ CREATE TABLE IF NOT EXISTS phrog_categories (
 );
 
 INSERT OR IGNORE INTO phrog_categories (category_id, category_name, color_hex, description) VALUES
-(1,  'connector',                                      '#1f77b4', 'Connector and head-to-tail interface proteins'),
-(2,  'DNA, RNA and nucleotide metabolism',             '#aec7e8', 'Replication, recombination, repair, and synthesis machinery'),
-(3,  'head and packaging',                             '#ff7f0e', 'Capsid structural proteins and terminase packaging complex'),
-(4,  'integration and excision',                       '#ffbb78', 'Integrases, excisionases, and site-specific recombinases'),
-(5,  'lysis',                                          '#2ca02c', 'Endolysins, holins, spanins, and peptidoglycan hydrolases'),
-(6,  'moron, auxiliary metabolic gene and host takeover','#98df8a', 'AMGs, host immunity inhibitors, and toxin/antitoxin modules'),
-(7,  'other',                                          '#d62728', 'Characterized phage proteins outside standard structural classes'),
-(8,  'tail',                                           '#ff9896', 'Tail tube, fibers, baseplate, and receptor-binding proteins'),
-(9,  'transcription regulation',                       '#9467bd', 'Sigma factors, repressors, antiterminators, and promoters'),
-(10, 'unknown function',                               '#c5b0d5', 'Hypothetical proteins without verified functional assignment');
+(1,  'connector',                                      '#2563eb', 'Connector and head-to-tail interface proteins'),
+(2,  'DNA, RNA and nucleotide metabolism',             '#0f766e', 'Replication, recombination, repair, and synthesis machinery'),
+(3,  'head and packaging',                             '#1e40af', 'Capsid structural proteins and terminase packaging complex'),
+(4,  'integration and excision',                       '#6d28d9', 'Integrases, excisionases, and site-specific recombinases'),
+(5,  'lysis',                                          '#b45309', 'Endolysins, holins, spanins, and peptidoglycan hydrolases'),
+(6,  'moron, auxiliary metabolic gene and host takeover','#15803d', 'AMGs, host immunity inhibitors, and toxin/antitoxin modules'),
+(7,  'other',                                          '#b91c1c', 'Characterized phage proteins outside standard structural classes'),
+(8,  'tail',                                           '#0284c7', 'Tail tube, fibers, baseplate, and receptor-binding proteins'),
+(9,  'transcription regulation',                       '#4338ca', 'Sigma factors, repressors, antiterminators, and promoters'),
+(10, 'unknown function',                               '#334155', 'Hypothetical proteins without verified functional assignment');
 
 -- ----------------------------------------------------------------------------
 -- 5. Annotations: Functional calls from Pharokka, Phold, Phynteny, or GenBank
@@ -92,7 +96,7 @@ INSERT OR IGNORE INTO phrog_categories (category_id, category_name, color_hex, d
 CREATE TABLE IF NOT EXISTS annotations (
     annotation_id       INTEGER PRIMARY KEY AUTOINCREMENT,
     feature_id          INTEGER NOT NULL,
-    tool_source         TEXT NOT NULL CHECK(tool_source IN ('pharokka', 'phold', 'phynteny', 'genbank', 'consensus')),
+    tool_source         TEXT NOT NULL CHECK(tool_source IN ('pharokka', 'phold', 'phynteny', 'genbank', 'consensus', 'curated')),
     product             TEXT NOT NULL DEFAULT 'hypothetical protein',
     phrog_id            TEXT,
     phrog_category      TEXT,
@@ -100,6 +104,7 @@ CREATE TABLE IF NOT EXISTS annotations (
     bitscore            REAL,
     confidence_score    REAL CHECK(confidence_score IS NULL OR (confidence_score >= 0.0 AND confidence_score <= 1.0)),
     is_primary          INTEGER NOT NULL DEFAULT 0 CHECK(is_primary IN (0, 1)),
+    notes               TEXT,
     FOREIGN KEY (feature_id) REFERENCES features(feature_id) ON DELETE CASCADE,
     FOREIGN KEY (phrog_category) REFERENCES phrog_categories(category_name) ON UPDATE CASCADE ON DELETE SET NULL
 );
@@ -147,3 +152,24 @@ CREATE TABLE IF NOT EXISTS gc_tracks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_gc_tracks_phage ON gc_tracks(phage_id, window_start);
+
+-- ----------------------------------------------------------------------------
+-- 8. Gene Predictions: Ab-initio gene caller predictions (GeneMarkS, etc.)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS gene_predictions (
+    prediction_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    phage_id            TEXT NOT NULL,
+    caller              TEXT NOT NULL CHECK(caller IN ('genemarks', 'genemarks2', 'prodigal', 'phanotate', 'glimmer')),
+    start_pos           INTEGER NOT NULL CHECK(start_pos >= 0),
+    end_pos             INTEGER NOT NULL CHECK(end_pos > start_pos),
+    strand              INTEGER NOT NULL CHECK(strand IN (1, -1)),
+    score               REAL,
+    start_codon         TEXT,
+    frame               INTEGER CHECK(frame IS NULL OR frame IN (0, 1, 2)),
+    notes               TEXT,
+    FOREIGN KEY (phage_id) REFERENCES phages(phage_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_gene_predictions_phage ON gene_predictions(phage_id);
+CREATE INDEX IF NOT EXISTS idx_gene_predictions_coords ON gene_predictions(phage_id, start_pos, end_pos);
+CREATE INDEX IF NOT EXISTS idx_gene_predictions_caller ON gene_predictions(phage_id, caller);

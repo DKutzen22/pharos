@@ -55,7 +55,9 @@ testthat::test_that("PHROG color map returns compliant design tokens", {
   testthat::expect_type(cmap, "character")
   testthat::expect_true("connector" %in% names(cmap))
   testthat::expect_equal(cmap[["connector"]], "#2563eb")
-  testthat::expect_equal(cmap[["lysis"]], "#059669")
+  testthat::expect_equal(cmap[["lysis"]], "#b45309")
+  testthat::expect_equal(cmap[["unknown function"]], "#334155")
+  testthat::expect_equal(get_phrog_color_map()[["lysis"]], "#b45309")
 })
 
 testthat::test_that("build_gosling_phage_view generates a valid gosling object", {
@@ -95,4 +97,54 @@ testthat::test_that("build_gosling_phage_view generates a valid gosling object",
   )
 
   testthat::expect_s3_class(g_view, "gosling")
+})
+
+testthat::test_that("build_gosling_feature_micro_track includes RBS Motif markers and expands domain", {
+  testthat::skip_if_not_installed("shiny.gosling")
+
+  feature_row <- data.frame(
+    phage_id = "test_phage",
+    locus_tag = "P1_001",
+    start_pos = 2000L,
+    end_pos = 3000L,
+    strand = 1L,
+    gene_symbol = "orf1",
+    product = "terminase",
+    stringsAsFactors = FALSE
+  )
+
+  # Base flank_bp = 200 -> 1800..3200; alt_starts_df extends beyond both ends
+  alt_starts_df <- data.frame(
+    pos = c(1500L, 2000L, 3500L),
+    codon = c("ATG", "GTG", "TTG"),
+    is_current = c(FALSE, TRUE, FALSE),
+    rbs_motif = c("AGGAGG", "-", "GAGG"),
+    rbs_start = c(1485L, NA_integer_, 3488L),
+    rbs_end = c(1490L, NA_integer_, 3491L),
+    stringsAsFactors = FALSE
+  )
+
+  g_micro <- build_gosling_feature_micro_track(
+    feature_row = feature_row,
+    alt_starts_df = alt_starts_df,
+    genome_length = 10000L,
+    flank_bp = 200L,
+    component_id = "test_micro_rbs"
+  )
+
+  testthat::expect_s3_class(g_micro, "gosling")
+
+  html_str <- paste(as.character(g_micro), collapse = " ")
+
+  testthat::expect_true(grepl("RBS Motif", html_str, fixed = TRUE))
+  testthat::expect_true(grepl("1485..1490 (AGGAGG)", html_str, fixed = TRUE))
+  testthat::expect_true(grepl("3488..3491 (GAGG)", html_str, fixed = TRUE))
+
+  m <- regmatches(
+    html_str,
+    regexec("xDomain[^0-9]{1,40}([0-9]+)\\s*,\\s*([0-9]+)", html_str)
+  )
+  testthat::expect_equal(length(m[[1]]), 3)
+  testthat::expect_lte(as.numeric(m[[1]][2]), 1485)
+  testthat::expect_gte(as.numeric(m[[1]][3]), 3500)
 })

@@ -2,9 +2,15 @@
 % Please edit documentation in R/mod_browser.R
 \name{mod_browser_server}
 \alias{mod_browser_server}
-\title{Phage Catalog & Features Browser Shiny Module Server}
+\title{Phage Catalog, Features Browser & Dedicated Protein Inspector Shiny Module Server}
 \usage{
-mod_browser_server(id, pool, refresh_trigger = NULL)
+mod_browser_server(
+  id,
+  pool,
+  refresh_trigger = NULL,
+  selected_phage_id_init = NULL,
+  selected_locus_tag_init = NULL
+)
 }
 \arguments{
 \item{id}{Module namespace id.}
@@ -12,10 +18,16 @@ mod_browser_server(id, pool, refresh_trigger = NULL)
 \item{pool}{SQLite database pool.}
 
 \item{refresh_trigger}{Reactive trigger for invalidating catalog data.}
+
+\item{selected_phage_id_init}{Optional initial phage ID to select.}
+
+\item{selected_locus_tag_init}{Optional initial locus tag to select.}
 }
 \value{
-Reactive list with selected_phage_id and features_data.
+Reactive list with selected_phage_id, features_data, selected_locus_tag,
+nav_trigger (event reactive for tab jumps: list(action, target, phage_id, locus_tag)),
+and navigate_to (function to switch internal views or focus locus).
 }
 \description{
-Phage Catalog & Features Browser Shiny Module Server
+Phage Catalog, Features Browser & Dedicated Protein Inspector Shiny Module Server
 }

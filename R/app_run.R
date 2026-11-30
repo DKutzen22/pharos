@@ -13,18 +13,19 @@ run_pharos_app <- function(db_path = NULL,
                            host = "127.0.0.1",
                            port = 3838,
                            launch.browser = interactive()) {
-  if (!"package:pharos" %in% search()) {
+  # Check if running from a local package development directory
+  pkg_root <- tryCatch(here::here(), error = function(e) ".")
+  if (file.exists(file.path(pkg_root, "DESCRIPTION")) &&
+      file.exists(file.path(pkg_root, "inst", "app", "ui.R"))) {
     if (requireNamespace("pkgload", quietly = TRUE)) {
-      pkg_root <- tryCatch(here::here(), error = function(e) ".")
-      if (file.exists(file.path(pkg_root, "DESCRIPTION"))) {
-        pkgload::load_all(pkg_root, quiet = TRUE)
-      }
+      pkgload::load_all(pkg_root, quiet = TRUE)
     }
-  }
-
-  app_dir <- system.file("app", package = "pharos")
-  if (app_dir == "" || !dir.exists(app_dir)) {
-    app_dir <- here::here("inst", "app")
+    app_dir <- file.path(pkg_root, "inst", "app")
+  } else {
+    app_dir <- system.file("app", package = "pharos")
+    if (app_dir == "" || !dir.exists(app_dir)) {
+      app_dir <- file.path(pkg_root, "inst", "app")
+    }
   }
 
   if (!is.null(db_path) && nzchar(db_path)) {

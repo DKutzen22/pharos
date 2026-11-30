@@ -9,23 +9,23 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Neutrals & Surfaces */
+  /* Neutrals & Surfaces ("Fresnel Optics" Daylight Palette) */
   --bg-app: #f8fafc;
   --surface-card: #ffffff;
   --surface-hover: #f1f5f9;
   --border-subtle: #e2e8f0;
-  --border-focus: #3b82f6;
+  --border-focus: #0284c7;
 
   /* Typography Colors */
   --text-main: #0f172a;
-  --text-muted: #64748b;
+  --text-muted: #475569;
   --text-subtle: #94a3b8;
 
   /* Brand Accents */
-  --primary: #2563eb;
-  --primary-hover: #1d4ed8;
-  --primary-light: #eff6ff;
-  --primary-border: #bfdbfe;
+  --primary: #0284c7;
+  --primary-hover: #0369a1;
+  --primary-light: #f0f9ff;
+  --primary-border: #bae6fd;
 
   /* Functional Semantics */
   --success: #10b981;
@@ -33,7 +33,7 @@
   --success-text: #065f46;
   --success-border: #a7f3d0;
 
-  --warning: #f59e0b;
+  --warning: #d97706;
   --warning-bg: #fffbeb;
   --warning-text: #92400e;
   --warning-border: #fde68a;
@@ -48,17 +48,17 @@
   --info-text: #075985;
   --info-border: #bae6fd;
 
-  /* Shadows */
-  --shadow-xs: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
-  --shadow-sm: 0 1px 3px 0 rgba(15, 23, 42, 0.06), 0 1px 2px -1px rgba(15, 23, 42, 0.06);
-  --shadow-md: 0 4px 6px -1px rgba(15, 23, 42, 0.08), 0 2px 4px -2px rgba(15, 23, 42, 0.05);
-  --shadow-lg: 0 10px 15px -3px rgba(15, 23, 42, 0.08), 0 4px 6px -4px rgba(15, 23, 42, 0.04);
+  /* Shadows - Minimal/None */
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
 
   /* Radii */
-  --radius-sm: 0.375rem;  /* 6px */
-  --radius-md: 0.5rem;    /* 8px */
-  --radius-lg: 0.75rem;   /* 12px */
-  --radius-xl: 1rem;      /* 16px */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 6px;
+  --radius-xl: 6px;
   --radius-full: 9999px;
 }
 
@@ -207,6 +207,34 @@ p {
   margin-bottom: 1.5rem;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
   overflow: visible !important;
+}
+
+/* Eliminate awkward nested container borders: boxes within boxes */
+.card .card,
+.card .bslib-card,
+.bslib-card .card,
+.bslib-card .bslib-card,
+.filter-card .card,
+.filter-card .bslib-card,
+.card-body > .card,
+.card-body > .bslib-card,
+.card-body > .filter-card {
+  border: 1px solid var(--border-subtle) !important;
+  box-shadow: none !important;
+  margin-bottom: 0.75rem;
+}
+
+/* Eliminate double bounding boxes around shiny form containers */
+.shiny-input-container {
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  margin-bottom: 0.85rem !important;
+}
+
+.shiny-input-container:last-child {
+  margin-bottom: 0 !important;
 }
 
 .card .card-body,
@@ -447,27 +475,188 @@ bslib-layout-columns,
   outline: none !important;
 }
 
+/* Eliminate awkward outer wrappers and nested box outlines around selectize controls */
 .selectize-control {
   overflow: visible !important;
   position: relative;
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  margin: 0 !important;
 }
 
-.selectize-dropdown {
+.selectize-control.single .selectize-input,
+.selectize-control.multi .selectize-input {
+  border: 1px solid #cbd5e1 !important;
+  box-shadow: none !important;
+  background: #ffffff !important;
+  cursor: pointer;
+  display: flex !important;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.selectize-control.single .selectize-input:after {
+  border-color: #64748b transparent transparent transparent !important;
+  right: 12px !important;
+}
+
+/* Clean, modern multi-select items (pills) without harsh contrast or solid blocks */
+.selectize-control.multi .selectize-input > div {
+  background-color: #f1f5f9 !important;
+  color: #0f172a !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: var(--radius-sm) !important;
+  font-weight: 500 !important;
+  font-size: 0.8125rem !important;
+  padding: 2px 8px !important;
+  margin: 1px 3px 1px 0 !important;
+  box-shadow: none !important;
+}
+
+.selectize-control.multi .selectize-input > div.active {
+  background-color: #e2e8f0 !important;
+  color: #0f172a !important;
+  border-color: #94a3b8 !important;
+}
+
+.selectize-control.multi .selectize-input [data-value] .remove {
+  border-left: 1px solid #cbd5e1 !important;
+  color: #64748b !important;
+  padding-left: 4px !important;
+  margin-left: 4px !important;
+  font-weight: bold;
+}
+
+.selectize-control.multi .selectize-input [data-value] .remove:hover {
+  background: rgba(239, 68, 68, 0.1) !important;
+  color: #ef4444 !important;
+}
+
+/* Dropdown Menu: Elevated floating surface without duplicate wrapper borders (100% Solid Opaque) */
+.selectize-dropdown,
+.dropdown-menu {
   z-index: 99999 !important;
-  border: 1px solid var(--border-subtle) !important;
+  border: 1px solid #cbd5e1 !important;
   border-radius: var(--radius-md) !important;
-  box-shadow: var(--shadow-lg) !important;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05) !important;
   background-color: #ffffff !important;
-}
-
-.selectize-dropdown .active {
-  background-color: var(--primary-light) !important;
-  color: var(--primary) !important;
+  background: #ffffff !important;
+  opacity: 1 !important;
+  padding: 4px 0 !important;
+  margin-top: 2px !important;
 }
 
 .selectize-dropdown-content {
   max-height: 280px !important;
   overflow-y: auto !important;
+  padding: 0 !important;
+  background-color: #ffffff !important;
+  background: #ffffff !important;
+  opacity: 1 !important;
+}
+
+/* Clean Accessible Highlighting Paradigm for Dropdown Options (100% Solid Opaque):
+   Remove solid/semi-opaque row background highlights or blue selection fills.
+   Active/hover/selected items must NOT use solid washed-out fills that obscure text.
+   Clear text contrast (deep slate #0f172a, bold font weight).
+   Clean selection indicator: crisp left accent border (3px solid #0284c7)
+   and solid neutral tint (#f1f5f9) leaving text, badges, and labels 100% visible and legible. */
+.selectize-dropdown .option {
+  padding: 8px 12px !important;
+  color: #0f172a !important;
+  background-color: #ffffff !important;
+  background: #ffffff !important;
+  border-left: 3px solid transparent !important;
+  font-size: 0.85rem !important;
+  cursor: pointer;
+  transition: background-color 0.1s ease, border-color 0.1s ease;
+}
+
+.selectize-dropdown .option:hover,
+.selectize-dropdown .option.active,
+.selectize-dropdown .active {
+  background-color: #f1f5f9 !important;
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  font-weight: 600 !important;
+  border-left: 3px solid #0284c7 !important;
+}
+
+.selectize-dropdown .option.selected,
+.selectize-dropdown .selected {
+  background-color: #f8fafc !important;
+  background: #f8fafc !important;
+  color: #0f172a !important;
+  font-weight: 600 !important;
+  border-left: 3px solid #0284c7 !important;
+}
+
+.selectize-dropdown .option.selected.active,
+.selectize-dropdown .option.selected:hover {
+  background-color: #f1f5f9 !important;
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  font-weight: 700 !important;
+  border-left: 3px solid #0284c7 !important;
+}
+
+.selectize-dropdown .optgroup-header {
+  font-size: 0.75rem !important;
+  font-weight: 700 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.05em !important;
+  color: #64748b !important;
+  background-color: #f8fafc !important;
+  background: #f8fafc !important;
+  padding: 6px 12px !important;
+  border-bottom: 1px solid #f1f5f9 !important;
+}
+
+/* Native Bootstrap Select & DT Filter Dropdowns */
+select.form-control,
+select.form-select,
+.dataTables_length select {
+  background-color: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: var(--radius-sm) !important;
+  color: #0f172a !important;
+  font-size: 0.85rem !important;
+  padding: 4px 8px !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+select.form-control:focus,
+select.form-select:focus,
+.dataTables_length select:focus {
+  border-color: #0284c7 !important;
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.15) !important;
+}
+
+/* DT Filter Dropdowns / Column Filters */
+.dataTable thead select,
+.dataTables_wrapper select {
+  background-color: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: var(--radius-sm) !important;
+  color: #0f172a !important;
+  font-size: 11.5px !important;
+  padding: 2px 6px !important;
+}
+
+select option {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  padding: 6px 10px !important;
+}
+
+select option:checked,
+select option:hover {
+  background-color: #f1f5f9 !important;
+  color: #0f172a !important;
 }
 
 .form-control::placeholder {
@@ -531,16 +720,48 @@ bslib-layout-columns,
   padding: 2px 6px !important;
 }
 
-/* 8. Modern DataTables Elevation */
+/* 8. Modern DataTables Elevation & High-Contrast Typography */
 .dataTables_wrapper {
   padding: 0;
   font-size: 0.875rem;
 }
 
+.dataTables_wrapper .row:first-child,
+.dataTables_wrapper .dt-layout-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
 .dataTables_wrapper .dataTables_length,
-.dataTables_wrapper .dataTables_filter {
+.dataTables_wrapper .dataTables_filter,
+.dataTables_wrapper .dt-length,
+.dataTables_wrapper .dt-search {
   margin-bottom: 1rem;
-  color: var(--text-muted);
+  color: #0f172a !important;
+  font-weight: 500;
+}
+
+.dataTables_wrapper .dataTables_length label,
+.dataTables_wrapper .dt-length {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dataTables_wrapper .dataTables_length select,
+.dataTables_wrapper .dataTables_length select.form-select,
+.dataTables_wrapper .dataTables_length select.form-select-sm,
+.dataTables_wrapper .dt-length select,
+.dataTables_wrapper .dt-length select.form-select,
+.dataTables_wrapper .dt-length select.form-select-sm {
+  width: auto !important;
+  min-width: 72px !important;
+  padding: 0.25rem 1.75rem 0.25rem 0.6rem !important;
+  flex-shrink: 0 !important;
 }
 
 .dataTables_wrapper .dataTables_filter input {
@@ -550,6 +771,8 @@ bslib-layout-columns,
   padding: 0.35rem 0.65rem;
   outline: none;
   font-size: 0.85rem;
+  background: #ffffff;
+  color: #0f172a !important;
   transition: border-color 0.15s ease;
 }
 
@@ -566,12 +789,13 @@ table.dataTable {
   border: 1px solid var(--border-subtle) !important;
   border-radius: var(--radius-md) !important;
   overflow: hidden;
+  color: #0f172a !important;
 }
 
 table.dataTable thead th {
   background-color: #f8fafc !important;
-  color: #475569 !important;
-  font-weight: 600 !important;
+  color: #334155 !important;
+  font-weight: 700 !important;
   font-size: 0.75rem !important;
   text-transform: uppercase !important;
   letter-spacing: 0.05em !important;
@@ -580,23 +804,105 @@ table.dataTable thead th {
   border-top: none !important;
 }
 
+table.dataTable tbody tr {
+  background-color: #ffffff !important;
+}
+
+table.dataTable tbody tr.odd {
+  background-color: #f8fafc !important;
+}
+
+table.dataTable tbody tr.even {
+  background-color: #ffffff !important;
+}
+
 table.dataTable tbody td {
   padding: 0.75rem 1rem !important;
-  color: var(--text-main) !important;
+  color: #0f172a !important;
   border-bottom: 1px solid #f1f5f9 !important;
   vertical-align: middle !important;
   font-size: 0.85rem !important;
 }
 
-table.dataTable tbody tr:hover {
+/* Row Hover: subtle neutral tint that never obscures text or badges */
+table.dataTable tbody tr:hover,
+table.dataTable tbody tr:hover td,
+table.dataTable.hover tbody tr:hover,
+table.dataTable.hover tbody tr:hover>*,
+table.dataTable.display tbody tr:hover,
+table.dataTable.display tbody tr:hover>* {
   background-color: #f8fafc !important;
+  background: #f8fafc !important;
+  box-shadow: none !important;
 }
 
+/* Selected Rows: Solid neutral surface with crisp left accent bar (zero blue fill/wash) */
 table.dataTable tbody tr.selected,
-table.dataTable tbody tr.selected td {
-  background-color: #eff6ff !important;
-  color: #1e40af !important;
-  font-weight: 500;
+table.dataTable tbody tr.selected td,
+table.dataTable tbody td.selected,
+table.dataTable tbody tr.selected>*,
+table.dataTable.stripe tbody tr.odd.selected,
+table.dataTable.stripe tbody tr.odd.selected td,
+table.dataTable.stripe tbody tr.odd.selected>*,
+table.dataTable.display tbody tr.odd.selected,
+table.dataTable.display tbody tr.odd.selected td,
+table.dataTable.display tbody tr.odd.selected>*,
+table.dataTable.display tbody tr.even.selected,
+table.dataTable.display tbody tr.even.selected td,
+table.dataTable.display tbody tr.even.selected>*,
+table.dataTable.hover tbody tr.selected:hover,
+table.dataTable.hover tbody tr.selected:hover td,
+table.dataTable.hover tbody tr.selected:hover>*,
+table.dataTable.display tbody tr.selected:hover,
+table.dataTable.display tbody tr.selected:hover td,
+table.dataTable.display tbody tr.selected:hover>*,
+table.dataTable tr.selected td,
+table.dataTable td.selected,
+table.dataTable tr.selected>* {
+  background-color: #f8fafc !important;
+  background: #f8fafc !important;
+  box-shadow: none !important;
+  color: #0f172a !important;
+}
+
+/* Crisp left accent bar to denote selection with zero text wash-out */
+table.dataTable tbody tr.selected td:first-child,
+table.dataTable tr.selected td:first-child,
+table.dataTable tbody tr.selected>*:first-child {
+  border-left: 4px solid #0284c7 !important;
+}
+
+/* Selected row hover state: gentle off-white with left accent maintained */
+table.dataTable tbody tr.selected:hover,
+table.dataTable tbody tr.selected:hover td,
+table.dataTable tbody tr.selected:hover>* {
+  background-color: #f1f5f9 !important;
+  background: #f1f5f9 !important;
+  box-shadow: none !important;
+  color: #0f172a !important;
+}
+
+/* DT Search Highlight (Search term highlighting) */
+table.dataTable span.highlight,
+table.dataTable span.column_highlight {
+  background-color: #fef08a !important;
+  color: #0f172a !important;
+  font-weight: 700 !important;
+  padding: 0.05rem 0.25rem !important;
+  border-radius: 2px !important;
+}
+
+/* In-table candidate highlight rows */
+.table-primary-subtle,
+table.table tr.table-primary-subtle,
+table.table tbody tr.table-primary-subtle td {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+}
+
+table.table tbody tr.table-primary-subtle td:first-child,
+table.table tr.table-primary-subtle>*:first-child {
+  border-left: 4px solid #0284c7 !important;
 }
 
 .dataTables_wrapper .dataTables_info {
@@ -609,35 +915,57 @@ table.dataTable tbody tr.selected td {
   padding-top: 0.85rem;
 }
 
-.dataTables_wrapper .dataTables_paginate .paginate_button {
+.dataTables_wrapper .dataTables_paginate .paginate_button,
+.dataTables_wrapper .dataTables_paginate .page-item .page-link {
   border-radius: var(--radius-md) !important;
   padding: 0.35rem 0.75rem !important;
-  border: 1px solid var(--border-subtle) !important;
+  border: 1px solid #e2e8f0 !important;
   background: #ffffff !important;
-  color: var(--text-muted) !important;
+  background-color: #ffffff !important;
+  color: #475569 !important;
   font-size: 0.8rem !important;
   margin: 0 2px !important;
-  transition: all 0.15s ease;
+  box-shadow: none !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.dataTables_wrapper .dataTables_paginate .paginate_button:hover {
-  background: var(--surface-hover) !important;
+.dataTables_wrapper .dataTables_paginate .paginate_button:hover:not(.disabled):not(.current),
+.dataTables_wrapper .dataTables_paginate .page-item:not(.disabled):not(.active) .page-link:hover {
+  background: #f8fafc !important;
+  background-color: #f8fafc !important;
   border-color: #cbd5e1 !important;
-  color: var(--text-main) !important;
+  color: #0f172a !important;
+  box-shadow: none !important;
 }
 
 .dataTables_wrapper .dataTables_paginate .paginate_button.current,
-.dataTables_wrapper .dataTables_paginate .paginate_button.current:hover {
-  background: var(--primary) !important;
-  border-color: var(--primary) !important;
-  color: #ffffff !important;
+.dataTables_wrapper .dataTables_paginate .paginate_button.current:hover,
+.dataTables_wrapper .dataTables_paginate .page-item.active .page-link,
+.dataTables_wrapper .dataTables_paginate .page-item.active .page-link:hover {
+  background: #f1f5f9 !important;
+  background-color: #f1f5f9 !important;
+  border: 1px solid #cbd5e1 !important;
+  border-bottom: 3px solid #0284c7 !important;
+  color: #0f172a !important;
   font-weight: 600 !important;
+  box-shadow: none !important;
+}
+
+.dataTables_wrapper .dataTables_paginate .paginate_button.disabled,
+.dataTables_wrapper .dataTables_paginate .paginate_button.disabled:hover,
+.dataTables_wrapper .dataTables_paginate .page-item.disabled .page-link {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  border-color: #e2e8f0 !important;
+  color: #94a3b8 !important;
+  box-shadow: none !important;
+  cursor: default !important;
 }
 
 /* 9. Soft Pill Badges */
 .badge {
   font-size: 0.725rem;
-  font-weight: 500;
+  font-weight: 600;
   padding: 0.25rem 0.65rem;
   border-radius: var(--radius-full);
   letter-spacing: 0.01em;
@@ -648,33 +976,113 @@ table.dataTable tbody tr.selected td {
 }
 
 /* Semantic Badges */
-.badge-soft-primary { background-color: var(--primary-light); color: var(--primary); border: 1px solid var(--primary-border); }
-.badge-soft-success { background-color: var(--success-bg); color: var(--success-text); border: 1px solid var(--success-border); }
-.badge-soft-warning { background-color: var(--warning-bg); color: var(--warning-text); border: 1px solid var(--warning-border); }
-.badge-soft-danger  { background-color: var(--danger-bg); color: var(--danger-text); border: 1px solid var(--danger-border); }
-.badge-soft-info    { background-color: var(--info-bg); color: var(--info-text); border: 1px solid var(--info-border); }
-.badge-soft-neutral { background-color: #f1f5f9; color: #475569; border: 1px solid var(--border-subtle); }
+.badge-soft-primary { background-color: var(--primary-light); color: #0369a1 !important; border: 1px solid var(--primary-border); font-weight: 600 !important; }
+.badge-soft-success { background-color: var(--success-bg); color: #065f46 !important; border: 1px solid var(--success-border); font-weight: 600 !important; }
+.badge-soft-warning { background-color: var(--warning-bg); color: #92400e !important; border: 1px solid var(--warning-border); font-weight: 600 !important; }
+.badge-soft-danger  { background-color: var(--danger-bg); color: #991b1b !important; border: 1px solid var(--danger-border); font-weight: 600 !important; }
+.badge-soft-info    { background-color: var(--info-bg); color: #075985 !important; border: 1px solid var(--info-border); font-weight: 600 !important; }
+.badge-soft-neutral { background-color: #f1f5f9; color: #1e293b !important; border: 1px solid var(--border-subtle); font-weight: 600 !important; }
 
-/* PHROG Functional Category Badges - High-Contrast Refined Palette */
+/* PHROG Functional Category Badges - High-Contrast AAA Accessible Palette */
 .badge-phrog {
-  font-size: 0.725rem;
-  font-weight: 500;
-  padding: 0.25rem 0.65rem;
-  border-radius: var(--radius-full);
-  display: inline-block;
-  white-space: nowrap;
+  font-size: 0.75rem !important;
+  font-weight: 700 !important;
+  padding: 0.25rem 0.65rem !important;
+  border-radius: 4px !important;
+  display: inline-block !important;
+  white-space: nowrap !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05) !important;
 }
 
-.badge-connector        { background-color: #2563eb; color: #ffffff; }
-.badge-metabolism       { background-color: #0284c7; color: #ffffff; }
-.badge-head-packaging   { background-color: #ea580c; color: #ffffff; }
-.badge-integration      { background-color: #d97706; color: #ffffff; }
-.badge-lysis            { background-color: #059669; color: #ffffff; }
-.badge-moron            { background-color: #16a34a; color: #ffffff; }
-.badge-other            { background-color: #dc2626; color: #ffffff; }
-.badge-tail             { background-color: #db2777; color: #ffffff; }
-.badge-regulation       { background-color: #7c3aed; color: #ffffff; }
-.badge-unknown          { background-color: #64748b; color: #ffffff; }
+/* Head & Packaging / Structural */
+.badge-structural,
+.badge-head-packaging,
+.badge-head-and-packaging,
+.badge-head--and--packaging {
+  background-color: rgba(30, 64, 175, 0.12) !important;
+  color: #1e3a8a !important;
+  border: 1px solid rgba(30, 64, 175, 0.35) !important;
+  font-weight: 700 !important;
+}
+
+/* Connector & Tail */
+.badge-connector,
+.badge-tail {
+  background-color: rgba(2, 132, 199, 0.12) !important;
+  color: #0c4a6e !important;
+  border: 1px solid rgba(2, 132, 199, 0.35) !important;
+  font-weight: 700 !important;
+}
+
+/* DNA, RNA and Nucleotide Metabolism / Replication */
+.badge-metabolism,
+.badge-dna-rna-and-nucleotide-metabolism,
+.badge-dna--rna-and-nucleotide-metabolism,
+.badge-replication {
+  background-color: rgba(15, 118, 110, 0.12) !important;
+  color: #134e4a !important;
+  border: 1px solid rgba(15, 118, 110, 0.35) !important;
+  font-weight: 700 !important;
+}
+
+/* Lysis */
+.badge-lysis {
+  background-color: rgba(180, 83, 9, 0.12) !important;
+  color: #78350f !important;
+  border: 1px solid rgba(180, 83, 9, 0.35) !important;
+  font-weight: 700 !important;
+}
+
+/* Integration and Excision / Lysogeny */
+.badge-integration,
+.badge-integration-and-excision,
+.badge-integration--and--excision,
+.badge-lysogeny {
+  background-color: rgba(109, 40, 217, 0.12) !important;
+  color: #4c1d95 !important;
+  border: 1px solid rgba(109, 40, 217, 0.35) !important;
+  font-weight: 700 !important;
+}
+
+/* Transcription Regulation */
+.badge-regulation,
+.badge-transcription-regulation,
+.badge-transcription--regulation {
+  background-color: rgba(67, 56, 202, 0.12) !important;
+  color: #312e81 !important;
+  border: 1px solid rgba(67, 56, 202, 0.35) !important;
+  font-weight: 700 !important;
+}
+
+/* Moron, Auxiliary Metabolic Gene and Host Takeover / AMG */
+.badge-moron,
+.badge-moron-auxiliary-metabolic-gene-and-host-takeover,
+.badge-moron--auxiliary-metabolic-gene-and-host-takeover,
+.badge-amg {
+  background-color: rgba(21, 128, 61, 0.12) !important;
+  color: #14532d !important;
+  border: 1px solid rgba(21, 128, 61, 0.35) !important;
+  font-weight: 700 !important;
+}
+
+/* Unknown Function / Hypothetical */
+.badge-unknown,
+.badge-unknown-function,
+.badge-unknown--function,
+.badge-hypothetical {
+  background-color: rgba(51, 65, 85, 0.12) !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(51, 65, 85, 0.35) !important;
+  font-weight: 700 !important;
+}
+
+/* Other */
+.badge-other {
+  background-color: rgba(185, 28, 28, 0.12) !important;
+  color: #7f1d1d !important;
+  border: 1px solid rgba(185, 28, 28, 0.35) !important;
+  font-weight: 700 !important;
+}
 
 /* 10. Navset Tab Cards */
 .nav-tabs {
@@ -766,6 +1174,12 @@ table.dataTable tbody tr.selected td {
   background-color: var(--danger-bg);
   border-color: var(--danger-border);
   color: var(--danger-text);
+}
+
+.alert-warning {
+  background-color: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning-text);
 }
 
 .alert-info {
