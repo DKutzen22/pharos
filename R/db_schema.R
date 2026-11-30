@@ -4,6 +4,10 @@
 #' Provides pooled SQLite connection lifecycle management with Write-Ahead
 #' Logging (WAL), busy timeout configuration, and schema initialization.
 #'
+#' @param db_path Path to SQLite database file. If NULL or empty, defaults to
+#'   environment variable \code{PHAROS_DB_PATH} or package inst/extdata.
+#' @return A \code{pool::dbPool} connection pool object connected to the SQLite database.
+#'
 #' @importFrom DBI dbExecute dbListTables dbGetQuery dbListFields
 #' @importFrom RSQLite SQLite
 #' @importFrom pool dbPool poolWithTransaction
@@ -117,8 +121,10 @@ init_pharos_db <- function(pool, schema_path = NULL) {
     }
   })
 
-  # Run migration for annotations tool_source CHECK constraint
+  # Run migrations for CHECK constraints and new tables
   migrate_annotations_tool_source(pool)
+  migrate_phages_topology(pool)
+  migrate_gene_predictions_table(pool)
 
   invisible(TRUE)
 }
@@ -218,6 +224,162 @@ migrate_annotations_tool_source <- function(pool) {
     }, error = function(e) {
       tryCatch(DBI::dbExecute(con, "ROLLBACK;"), error = function(e2) NULL)
       stop("Failed to migrate annotations table: ", conditionMessage(e))
+    })
+
+    invisible(TRUE)
+  }
+
+  if (inherits(pool, "Pool")) {
+    con <- pool::poolCheckout(pool)
+    on.exit(pool::poolReturn(con), add = TRUE)
+    exec_migration(con)
+  } else {
+    exec_migration(pool)
+  }
+
+  invisible(TRUE)
+}
+
+#' Migrate phages table to include 'unknown' topology CHECK constraint
+#'
+#' @description
+#' Checks whether the phages table has the updated CHECK constraint
+#' allowing 'unknown' topology. If not, safely recreates the table within
+#' a transaction while preserving data, foreign keys, and indexes.
+#'
+#' @param pool A database pool or DBI connection.
+#' @return Invisible TRUE if migration was performed or already up-to-date.
+#' @export
+migrate_phages_topology <- function(pool) {
+  exec_migration <- function(con) {
+    tables <- DBI::dbListTables(con)
+    if (!("phages" %in% tables)) {
+      return(invisible(TRUE))
+    }
+
+    res <- DBI::dbGetQuery(con, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'phages';")
+    if (nrow(res) == 0 || is.na(res$sql[1])) {
+      return(invisible(TRUE))
+    }
+
+    schema_sql <- res$sql[1]
+    if (grepl("topology.*'unknown'", schema_sql, ignore.case = FALSE)) {
+      return(invisible(TRUE))
+    }
+
+    existing_cols <- DBI::dbListFields(con, "phages")
+    opt_col <- function(col_name) {
+      if (col_name %in% existing_cols) col_name else sprintf("NULL AS %s", col_name)
+    }
+    select_cols <- paste(
+      c(
+        "phage_id", "run_id", "accession", "organism", "length_bp", "gc_content",
+        "topology", "source_type", "source_file",
+        opt_col("checkv_quality"), opt_col("checkv_completeness"),
+        opt_col("kmer_freq"), opt_col("notes"), "created_at"
+      ),
+      collapse = ", "
+    )
+
+    DBI::dbExecute(con, "PRAGMA foreign_keys = OFF;")
+    on.exit(DBI::dbExecute(con, "PRAGMA foreign_keys = ON;"), add = TRUE)
+
+    DBI::dbExecute(con, "BEGIN TRANSACTION;")
+    tryCatch({
+      create_new_sql <- "
+        CREATE TABLE phages_new (
+            phage_id            TEXT PRIMARY KEY,
+            run_id              TEXT,
+            accession           TEXT,
+            organism            TEXT NOT NULL DEFAULT 'Bacteriophage',
+            length_bp           INTEGER NOT NULL CHECK(length_bp > 0),
+            gc_content          REAL NOT NULL CHECK(gc_content >= 0.0 AND gc_content <= 1.0),
+            topology            TEXT NOT NULL DEFAULT 'unknown' CHECK(topology IN ('linear', 'circular', 'unknown')),
+            source_type         TEXT NOT NULL CHECK(source_type IN ('phantom', 'genbank', 'ncbi_entrez')),
+            source_file         TEXT,
+            checkv_quality      TEXT,
+            checkv_completeness REAL,
+            kmer_freq           REAL,
+            notes               TEXT,
+            created_at          TEXT NOT NULL DEFAULT (datetime('now')),
+            FOREIGN KEY (run_id) REFERENCES phantom_runs(run_id) ON DELETE SET NULL
+        );
+      "
+      DBI::dbExecute(con, create_new_sql)
+
+      insert_sql <- sprintf("
+        INSERT INTO phages_new (phage_id, run_id, accession, organism, length_bp, gc_content, topology, source_type, source_file, checkv_quality, checkv_completeness, kmer_freq, notes, created_at)
+          SELECT %s FROM phages;
+      ", select_cols)
+      DBI::dbExecute(con, insert_sql)
+
+      DBI::dbExecute(con, "DROP TABLE phages;")
+      DBI::dbExecute(con, "ALTER TABLE phages_new RENAME TO phages;")
+
+      DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_phages_accession ON phages(accession);")
+      DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_phages_run ON phages(run_id);")
+
+      DBI::dbExecute(con, "COMMIT;")
+    }, error = function(e) {
+      tryCatch(DBI::dbExecute(con, "ROLLBACK;"), error = function(e2) NULL)
+      stop("Failed to migrate phages table: ", conditionMessage(e))
+    })
+
+    invisible(TRUE)
+  }
+
+  if (inherits(pool, "Pool")) {
+    con <- pool::poolCheckout(pool)
+    on.exit(pool::poolReturn(con), add = TRUE)
+    exec_migration(con)
+  } else {
+    exec_migration(pool)
+  }
+
+  invisible(TRUE)
+}
+
+#' Migrate database to include gene_predictions table
+#'
+#' @description
+#' Checks whether the \code{gene_predictions} table exists in the SQLite
+#' database and creates it along with its indexes if missing.
+#'
+#' @param pool A database pool or DBI connection.
+#' @return Invisible TRUE if migration was performed or already up-to-date.
+#' @export
+migrate_gene_predictions_table <- function(pool) {
+  exec_migration <- function(con) {
+    tables <- DBI::dbListTables(con)
+    if ("gene_predictions" %in% tables) {
+      return(invisible(TRUE))
+    }
+
+    DBI::dbExecute(con, "BEGIN TRANSACTION;")
+    tryCatch({
+      create_sql <- "
+        CREATE TABLE IF NOT EXISTS gene_predictions (
+            prediction_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+            phage_id            TEXT NOT NULL,
+            caller              TEXT NOT NULL CHECK(caller IN ('genemarks', 'genemarks2', 'prodigal', 'phanotate', 'glimmer')),
+            start_pos           INTEGER NOT NULL CHECK(start_pos >= 0),
+            end_pos             INTEGER NOT NULL CHECK(end_pos > start_pos),
+            strand              INTEGER NOT NULL CHECK(strand IN (1, -1)),
+            score               REAL,
+            start_codon         TEXT,
+            frame               INTEGER CHECK(frame IS NULL OR frame IN (0, 1, 2)),
+            notes               TEXT,
+            FOREIGN KEY (phage_id) REFERENCES phages(phage_id) ON DELETE CASCADE
+        );
+      "
+      DBI::dbExecute(con, create_sql)
+      DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_gene_predictions_phage ON gene_predictions(phage_id);")
+      DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_gene_predictions_coords ON gene_predictions(phage_id, start_pos, end_pos);")
+      DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_gene_predictions_caller ON gene_predictions(phage_id, caller);")
+      DBI::dbExecute(con, "COMMIT;")
+    }, error = function(e) {
+      tryCatch(DBI::dbExecute(con, "ROLLBACK;"), error = function(e2) NULL)
+      stop("Failed to migrate gene_predictions table: ", conditionMessage(e))
     })
 
     invisible(TRUE)
