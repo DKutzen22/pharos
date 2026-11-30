@@ -50,40 +50,49 @@ ui <- bslib::page_navbar(
       rel = "stylesheet",
       href = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
     ),
-    shiny::tags$link(rel = "stylesheet", type = "text/css", href = "custom.css"),
-    shiny::tags$link(rel = "stylesheet", type = "text/css", href = "pharos.css")
+    shiny::tags$link(rel = "stylesheet", type = "text/css", href = "custom.css?v=1.2.0"),
+    shiny::tags$link(rel = "stylesheet", type = "text/css", href = "pharos.css?v=1.2.0"),
+    # PDBe Mol* 3D Macromolecular Viewer CSS and JS
+    shiny::tags$link(
+      rel = "stylesheet",
+      type = "text/css",
+      href = "https://cdn.jsdelivr.net/npm/pdbe-molstar@3.12.0/build/pdbe-molstar.css"
+    ),
+    shiny::tags$script(
+      src = "https://cdn.jsdelivr.net/npm/pdbe-molstar@3.12.0/build/pdbe-molstar-plugin.js"
+    )
   ),
 
   # WORKBENCH PANEL 1: Phage Catalog, Features Browser & Protein Inspector Workflow
   bslib::nav_panel(
-    title = "Genome Browser",
+    title = "Phage Catalog",
     shiny::tags$div(
       class = "workbench-page-fillable",
       mod_browser_ui("browser_ui")
     )
   ),
 
-  # WORKBENCH PANEL 2: Standalone Interactive Genome Visualizer
+  # WORKBENCH PANEL 2: Standalone Interactive Genome Map
   bslib::nav_panel(
-    title = "Genome Visualizer",
+    title = "Genome Map",
     shiny::tags$div(
       class = "workbench-page-fillable",
       mod_genome_viz_ui("genome_viz_ui")
     )
   ),
 
-  # WORKBENCH PANEL 3: Standalone Comparative Hub (Synteny & Pham Clusters)
+  # WORKBENCH PANEL 3: Standalone Comparative Genomics (Synteny & Pham Clusters)
   bslib::nav_panel(
-    title = "Comparative Hub",
+    title = "Comparative Genomics",
     shiny::tags$div(
       class = "workbench-page-fillable",
       mod_comparative_ui("comparative_ui")
     )
   ),
 
-  # WORKBENCH PANEL 4: Standalone Data Ingestion (PHANTOM Runner & GenBank/FASTA Ingest)
+  # WORKBENCH PANEL 4: Standalone Import & Pipelines (PHANTOM Runner & GenBank/FASTA Ingest)
   bslib::nav_panel(
-    title = "Data Ingestion",
+    title = "Import & Pipelines",
     shiny::tags$div(
       class = "workbench-page-fillable",
       mod_ingest_ui("ingest_ui")
@@ -92,7 +101,7 @@ ui <- bslib::page_navbar(
 
   # WORKBENCH PANEL 5: Standalone Batch Export Engine
   bslib::nav_panel(
-    title = "Batch Export",
+    title = "Export",
     shiny::tags$div(
       class = "workbench-page-fillable",
       mod_export_ui("export_ui")

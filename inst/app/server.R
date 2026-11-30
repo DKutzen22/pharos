@@ -21,10 +21,15 @@ server <- function(input, output, session) {
   initial_phage <- init_query$phage
   initial_locus <- init_query$locus
 
-  # Valid tab mapping for navbar_id
+  # Valid tab mapping for navbar_id (supporting both new standardized and legacy bookmark tabs)
   valid_tabs <- c(
-    "Genome Browser",
     "Phage Catalog",
+    "Genome Map",
+    "Comparative Genomics",
+    "Import & Pipelines",
+    "Export",
+    # Legacy tab aliases for backward compatibility with saved bookmarks
+    "Genome Browser",
     "Genome Visualizer",
     "Comparative Hub",
     "Pipeline & Ingestion",
@@ -32,9 +37,24 @@ server <- function(input, output, session) {
     "Batch Export"
   )
 
+  # Map any legacy tab aliases to standard active navbar panel titles
+  resolve_tab_name <- function(tab) {
+    if (is.null(tab) || !nzchar(tab)) return(NULL)
+    switch(
+      tab,
+      "Genome Browser" = "Phage Catalog",
+      "Genome Visualizer" = "Genome Map",
+      "Comparative Hub" = "Comparative Genomics",
+      "Pipeline & Ingestion" = "Import & Pipelines",
+      "Data Ingestion" = "Import & Pipelines",
+      "Batch Export" = "Export",
+      tab
+    )
+  }
+
   # Restore active navbar tab if specified in query string
   if (!is.null(initial_tab) && nzchar(initial_tab) && initial_tab %in% valid_tabs) {
-    target_tab <- if (initial_tab == "Pipeline & Ingestion") "Data Ingestion" else if (initial_tab == "Phage Catalog") "Genome Browser" else initial_tab
+    target_tab <- resolve_tab_name(initial_tab)
     bslib::nav_select("navbar_id", selected = target_tab, session = session)
   }
 
@@ -66,7 +86,8 @@ server <- function(input, output, session) {
     shiny::observeEvent(browser_state$nav_trigger(), {
       nav_req <- browser_state$nav_trigger()
       if (!is.null(nav_req$tab)) {
-        bslib::nav_select("navbar_id", selected = nav_req$tab, session = session)
+        target_tab <- resolve_tab_name(nav_req$tab)
+        bslib::nav_select("navbar_id", selected = target_tab, session = session)
         if (!is.null(nav_req$locus)) {
           url_locus_reactive(nav_req$locus)
         }
@@ -102,6 +123,9 @@ server <- function(input, output, session) {
   )
 
   # --- URL State Bookmarking: Two-way reactive URL synchronization ---
+  # Debounce query updates to prevent rapid re-writes and avoid infinite reactive loops
+  last_query_str <- shiny::reactiveVal("")
+
   shiny::observe({
     active_tab <- input$navbar_id
     active_phage <- browser_state$selected_phage_id()
@@ -130,7 +154,10 @@ server <- function(input, output, session) {
           collapse = "&"
         )
       )
-      shiny::updateQueryString(query_str, mode = "replace", session = session)
+      if (!identical(query_str, last_query_str())) {
+        last_query_str(query_str)
+        shiny::updateQueryString(query_str, mode = "replace", session = session)
+      }
     }
   })
 }
