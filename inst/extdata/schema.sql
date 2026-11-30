@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS phages (
     organism            TEXT NOT NULL DEFAULT 'Bacteriophage',
     length_bp           INTEGER NOT NULL CHECK(length_bp > 0),
     gc_content          REAL NOT NULL CHECK(gc_content >= 0.0 AND gc_content <= 1.0),
-    topology            TEXT NOT NULL DEFAULT 'linear' CHECK(topology IN ('linear', 'circular')),
+    topology            TEXT NOT NULL DEFAULT 'unknown' CHECK(topology IN ('linear', 'circular', 'unknown')),
     source_type         TEXT NOT NULL CHECK(source_type IN ('phantom', 'genbank', 'ncbi_entrez')),
     source_file         TEXT,
     checkv_quality      TEXT,                                 -- CheckV quality assessment
@@ -152,3 +152,24 @@ CREATE TABLE IF NOT EXISTS gc_tracks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_gc_tracks_phage ON gc_tracks(phage_id, window_start);
+
+-- ----------------------------------------------------------------------------
+-- 8. Gene Predictions: Ab-initio gene caller predictions (GeneMarkS, etc.)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS gene_predictions (
+    prediction_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    phage_id            TEXT NOT NULL,
+    caller              TEXT NOT NULL CHECK(caller IN ('genemarks', 'genemarks2', 'prodigal', 'phanotate', 'glimmer')),
+    start_pos           INTEGER NOT NULL CHECK(start_pos >= 0),
+    end_pos             INTEGER NOT NULL CHECK(end_pos > start_pos),
+    strand              INTEGER NOT NULL CHECK(strand IN (1, -1)),
+    score               REAL,
+    start_codon         TEXT,
+    frame               INTEGER CHECK(frame IS NULL OR frame IN (0, 1, 2)),
+    notes               TEXT,
+    FOREIGN KEY (phage_id) REFERENCES phages(phage_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_gene_predictions_phage ON gene_predictions(phage_id);
+CREATE INDEX IF NOT EXISTS idx_gene_predictions_coords ON gene_predictions(phage_id, start_pos, end_pos);
+CREATE INDEX IF NOT EXISTS idx_gene_predictions_caller ON gene_predictions(phage_id, caller);
