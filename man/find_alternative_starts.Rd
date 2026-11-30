@@ -10,7 +10,7 @@ find_alternative_starts(
   current_end,
   strand = 1L,
   genome_seq = NULL,
-  window_bp = 90
+  window_bp = Inf
 )
 }
 \arguments{
@@ -25,12 +25,14 @@ find_alternative_starts(
 \item{genome_seq}{Optional full genome sequence string. If NULL and \code{nt_seq}
 is longer than the feature span, \code{nt_seq} is treated as the full genome.}
 
-\item{window_bp}{Number of base pairs to scan upstream and downstream of start (default: 90 bp).}
+\item{window_bp}{Maximum number of base pairs to scan upstream and downstream
+of the current start codon (default: \code{Inf} for full stop-to-stop ORF scan).}
 }
 \value{
 A tidy data.frame with columns:
 \code{is_current}, \code{codon}, \code{pos}, \code{offset_bp}, \code{protein_len},
-\code{rbs_motif}, \code{rbs_spacer}, \code{rbs_quality}, \code{aa_seq}.
+\code{rbs_motif}, \code{rbs_spacer}, \code{rbs_quality}, \code{rbs_start},
+\code{rbs_end}, \code{aa_seq}.
 }
 \description{
 Scans a genomic or CDS neighborhood for alternative in-frame start codons

@@ -11,8 +11,29 @@ db_insert_phage_transaction(
   annotations_df = NULL,
   safety_flags_df = NULL,
   gc_tracks_df = NULL,
-  phantom_run_df = NULL
+  phantom_run_df = NULL,
+  gene_predictions_df = NULL
 )
+}
+\arguments{
+\item{pool}{A \code{pool} or \code{DBI} database connection.}
+
+\item{phage_df}{A data.frame containing metadata for the phage isolate.}
+
+\item{features_df}{Optional data.frame containing genomic features/CDS coordinates.}
+
+\item{annotations_df}{Optional data.frame of functional annotations (PHROG, products).}
+
+\item{safety_flags_df}{Optional data.frame of detected virulence/resistance/toxin flags.}
+
+\item{gc_tracks_df}{Optional data.frame containing precomputed sliding-window GC statistics.}
+
+\item{phantom_run_df}{Optional data.frame containing PHANTOM execution metadata.}
+
+\item{gene_predictions_df}{Optional data.frame of ab-initio gene predictions.}
+}
+\value{
+Invisibly returns \code{TRUE} upon successful transaction commit.
 }
 \description{
 Provides transactional bulk inserts and filterable query functions

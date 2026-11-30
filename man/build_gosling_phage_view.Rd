@@ -7,8 +7,10 @@
 build_gosling_phage_view(
   features_df,
   gc_tracks_df = NULL,
+  gene_predictions_df = NULL,
   genome_length = 50000L,
   color_by = c("phrog_category", "strand"),
+  show_genemarks = TRUE,
   show_gc = TRUE,
   show_skew = TRUE,
   circular_mode = c("split", "virtual_linear"),
@@ -20,9 +22,13 @@ build_gosling_phage_view(
 
 \item{gc_tracks_df}{Pre-computed GC sliding-window tracks from query_gc_tracks().}
 
+\item{gene_predictions_df}{Optional GeneMarkS prediction records from query_gene_predictions().}
+
 \item{genome_length}{Total phage genome length in base pairs.}
 
 \item{color_by}{Feature coloring channel: "phrog_category" or "strand".}
+
+\item{show_genemarks}{Whether to include the GeneMarkS predictions track when data is present.}
 
 \item{show_gc}{Whether to include the sliding GC percentage track.}
 

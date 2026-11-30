@@ -10,7 +10,7 @@ poll_phantom_job(job_handle)
 \item{job_handle}{Job handle created by \code{start_phantom_job}.}
 }
 \value{
-An updated list with status: 'running', 'completed', or 'failed'.
+An updated list with status: 'running', 'completed', or 'failed', progress, and stage.
 }
 \description{
 Poll Status of an Active PHANTOM Job

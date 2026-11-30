@@ -8,29 +8,38 @@ start_phantom_job(
   isolate_id,
   input_file_path,
   phantom_root = NULL,
+  settings_override = NULL,
+  output_root = NULL,
   cores = 4,
+  device = "auto",
   executor = c("local", "slurm", "k8s"),
-  program = c("phold_phynteny", "pharokka", "phold", "phynteny")
+  program = c("all", "phold_phynteny", "pharokka", "phold", "phynteny")
 )
 }
 \arguments{
-\item{isolate_id}{Sanitized phage identifier (e.g. 'Lambda_2026').}
+\item{isolate_id}{Phage identifier string.}
 
-\item{input_file_path}{Path to uploaded temporary FASTA or FASTQ file.}
+\item{input_file_path}{Path to uploaded FASTA file.}
 
-\item{phantom_root}{Path to PHANTOM repository root (default searches relative to workspace).}
+\item{phantom_root}{Path to PHANTOM repository root (optional).}
 
-\item{cores}{Number of CPU threads/cores for Snakemake (default: 4).}
+\item{settings_override}{Optional list of tuned parameters from UI.}
+
+\item{output_root}{Base directory for run results (defaults to temp or workspace runs).}
+
+\item{cores}{Number of CPU threads/cores (default: 4).}
+
+\item{device}{Acceleration device: 'auto', 'cpu', or 'cuda' (default: 'auto').}
 
 \item{executor}{Execution target: 'local', 'slurm', or 'k8s' (default: 'local').}
 
-\item{program}{Target pipeline tool: 'phold_phynteny', 'pharokka', 'phold', or 'phynteny'.}
+\item{program}{Target pipeline tool: 'all', 'phold_phynteny', 'pharokka', 'phold', or 'phynteny'.}
 }
 \value{
-A list representing the active job handle.
+Job handle object with active process.
 }
 \description{
 Provides non-blocking execution management for upstream PHANTOM bioinformatics
 pipelines from within Pharos using \code{processx}. Handles input FASTA/FASTQ staging,
-log polling, milestone progress detection, and post-run database ingestion.
+log polling, milestone progress detection, structured events, and post-run database ingestion.
 }

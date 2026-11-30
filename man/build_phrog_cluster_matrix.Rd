@@ -6,6 +6,15 @@
 \usage{
 build_phrog_cluster_matrix(pool, phage_ids)
 }
+\arguments{
+\item{pool}{A \code{pool} or \code{DBI} database connection.}
+
+\item{phage_ids}{Character vector of phage identifiers to compare.}
+}
+\value{
+A data.frame with columns \code{phage_id}, \code{cluster_id}, \code{copy_number},
+and \code{phrog_category} representing the cluster presence-absence matrix.
+}
 \description{
 Provides multi-phage synteny comparison and gene-cluster (pham) matrix
 visualizations with CRAN ggplot2 and gggenes implementations, alongside

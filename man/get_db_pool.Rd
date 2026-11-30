@@ -6,6 +6,13 @@
 \usage{
 get_db_pool(db_path = NULL)
 }
+\arguments{
+\item{db_path}{Path to SQLite database file. If NULL or empty, defaults to
+environment variable \code{PHAROS_DB_PATH} or package inst/extdata.}
+}
+\value{
+A \code{pool::dbPool} connection pool object connected to the SQLite database.
+}
 \description{
 Provides pooled SQLite connection lifecycle management with Write-Ahead
 Logging (WAL), busy timeout configuration, and schema initialization.
