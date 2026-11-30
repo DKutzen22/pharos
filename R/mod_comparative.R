@@ -13,8 +13,8 @@ mod_comparative_ui <- function(id) {
       class = "workbench-toolbar-dock",
       shiny::div(
         class = "d-flex align-items-center gap-3",
-        shiny::tags$span(class = "fw-bold text-main fs-7 text-uppercase tracking-wider", "Comparative Hub"),
-        shiny::tags$span(class = "badge badge-soft-primary", "Pham & Synteny Alignments")
+        shiny::tags$span(class = "fw-bold text-main fs-7 text-uppercase tracking-wider", "Comparative Genomics"),
+        shiny::tags$span(class = "badge badge-soft-primary", "Synteny & Homology Clusters")
       ),
       shiny::div(
         class = "d-flex align-items-center gap-2",
@@ -29,12 +29,12 @@ mod_comparative_ui <- function(id) {
       # Collapsible Left Rail (Phage Picker & Comparative Controls)
       shiny::div(
         class = "workbench-rail-left",
-        shiny::tags$div(class = "rail-section-header", shiny::icon("dna"), "Cohort Selection"),
+        shiny::tags$div(class = "rail-section-header", shiny::icon("dna"), "Select Genomes"),
         shiny::div(
           class = "mb-3",
           shiny::selectizeInput(
             ns("phage_picker"),
-            "Select Phages for Comparison",
+            "Choose Genomes to Compare",
             choices = NULL,
             multiple = TRUE,
             options = list(
@@ -43,21 +43,21 @@ mod_comparative_ui <- function(id) {
             )
           )
         ),
-        shiny::tags$div(class = "rail-section-header", shiny::icon("project-diagram"), "Alignment Mode"),
+        shiny::tags$div(class = "rail-section-header", shiny::icon("project-diagram"), "Analysis Mode"),
         shiny::div(
           class = "mb-3",
           shiny::radioButtons(
             ns("comp_view"),
             "Analysis View",
             choices = c(
-              "Gene Cluster (Pham) Matrix" = "heatmap",
-              "Synteny Alignment Track" = "synteny"
+              "Homology Matrix (PHROGs)" = "heatmap",
+              "Synteny Alignment" = "synteny"
             )
           )
         ),
         shiny::actionButton(
           ns("btn_compare"),
-          "Run Comparison",
+          "Generate Comparison",
           class = "btn-primary w-100 mt-2"
         )
       ),

@@ -12,7 +12,7 @@ mod_export_ui <- function(id) {
     shiny::div(
       class = "page-hero-card d-flex justify-content-between align-items-center flex-wrap gap-3",
       shiny::div(
-        shiny::h2(class = "hero-title", "Batch Sequence & Data Exporter"),
+        shiny::h2(class = "hero-title", "Export Genomes & Annotations"),
         shiny::p(class = "hero-subtitle", "Stream genomic FASTA sequences, multi-sheet Excel reports, and normalized tabular features directly from SQLite.")
       )
     ),
@@ -22,7 +22,7 @@ mod_export_ui <- function(id) {
       bslib::card_header(
         shiny::div(
           class = "card-header-title",
-          shiny::tags$span("Export Dataset Configuration")
+          shiny::tags$span("Export Options")
         )
       ),
       bslib::card_body(
@@ -31,7 +31,7 @@ mod_export_ui <- function(id) {
           col_widths = c(6, 6),
           shiny::div(
             class = "p-3 border rounded-3 bg-white mb-3",
-            shiny::tags$h6(class = "fw-bold text-main mb-3", "Select Export Format"),
+            shiny::tags$h6(class = "fw-bold text-main mb-3", "File Format"),
             shiny::radioButtons(
               ns("export_format"),
               label = NULL,
@@ -47,13 +47,13 @@ mod_export_ui <- function(id) {
           ),
           shiny::div(
             class = "p-3 border rounded-3 bg-white mb-3",
-            shiny::tags$h6(class = "fw-bold text-main mb-3", "Select Export Scope"),
+            shiny::tags$h6(class = "fw-bold text-main mb-3", "Export Scope"),
             shiny::radioButtons(
               ns("export_scope"),
               label = NULL,
               choices = c(
-                "Currently Active Selected Phage" = "selected",
-                "Entire Phage Catalog Database" = "all"
+                "Active Isolate Only" = "selected",
+                "All Isolates in Database" = "all"
               )
             )
           )
@@ -62,7 +62,7 @@ mod_export_ui <- function(id) {
           class = "mt-3 d-flex align-items-center gap-3",
           shiny::downloadButton(
             ns("btn_download"),
-            "Download Export Dataset",
+            "Download Files",
             class = "btn-primary btn-lg"
           ),
           shiny::tags$span(class = "text-muted fs-7", "Direct binary streaming enabled")

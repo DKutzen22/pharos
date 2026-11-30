@@ -12,7 +12,7 @@ mod_ingest_ui <- function(id) {
     shiny::div(
       class = "page-hero-card d-flex justify-content-between align-items-center flex-wrap gap-3",
       shiny::div(
-        shiny::h2(class = "hero-title", "Data Ingestion & Pipeline Hub"),
+        shiny::h2(class = "hero-title", "Import Sequences & Run Pipelines"),
         shiny::p(class = "hero-subtitle", "Upload raw FASTA/FASTQ to run PHANTOM, tune biological settings, or import existing GenBank files.")
       )
     ),
@@ -23,7 +23,7 @@ mod_ingest_ui <- function(id) {
       bslib::card_header(
         shiny::div(
           class = "card-header-title",
-          shiny::tags$span("Ingestion Sources & Channels")
+          shiny::tags$span("Input Channels")
         )
       ),
       bslib::card_body(
@@ -32,7 +32,7 @@ mod_ingest_ui <- function(id) {
 
           # TAB 1: Run PHANTOM Directly
           bslib::nav_panel(
-            title = "Run PHANTOM Pipeline",
+            title = "Run Pipeline (PHANTOM)",
             shiny::div(
               class = "p-3",
               shiny::p(class = "text-muted mb-3", "Upload an assembled phage FASTA/FASTQ file. Pharos will launch PHANTOM asynchronously in the background, run Snakemake annotation rules, and automatically ingest the output into SQLite when complete."),
@@ -86,7 +86,7 @@ mod_ingest_ui <- function(id) {
                 class = "mt-3 d-flex align-items-center gap-3",
                 shiny::actionButton(
                   ns("btn_start_pipeline"),
-                  "Start PHANTOM Run",
+                  "Launch Pipeline",
                   class = "btn-primary",
                   icon = shiny::icon("play")
                 ),
@@ -108,7 +108,7 @@ mod_ingest_ui <- function(id) {
 
           # TAB 2: Pipeline Settings Menu (NEW)
           bslib::nav_panel(
-            title = "Pipeline Settings",
+            title = "Pipeline Parameters",
             shiny::div(
               class = "p-3",
               shiny::p(class = "text-muted mb-3", "Dynamically tune biological cutoffs, genetic codes, e-value thresholds, and QC parameters in PHANTOM's config.yaml before triggering a run."),
@@ -217,7 +217,7 @@ mod_ingest_ui <- function(id) {
               shiny::tags$hr(class = "my-3"),
 
               # Section 4: QC & Safety Controls
-              shiny::tags$h5(class = "text-primary fw-bold", "Quality Control & Biosecurity Screening"),
+              shiny::tags$h5(class = "text-primary fw-bold", "Quality Control & Biosafety Screening"),
               bslib::layout_columns(
                 col_widths = c(4, 4, 4),
                 shiny::numericInput(
@@ -244,7 +244,7 @@ mod_ingest_ui <- function(id) {
                 class = "mt-4 d-flex align-items-center gap-3",
                 shiny::actionButton(
                   ns("btn_save_config"),
-                  "Save Settings to config.yaml",
+                  "Save Parameters",
                   class = "btn-success",
                   icon = shiny::icon("save")
                 ),
@@ -261,7 +261,7 @@ mod_ingest_ui <- function(id) {
 
           # TAB 3: Local GenBank
           bslib::nav_panel(
-            title = "Local GenBank (.gbk)",
+            title = "Upload GenBank (.gbk/.gbff)",
             shiny::div(
               class = "p-3",
               shiny::p(class = "text-muted mb-3", "Upload an annotated GenBank or GBFF file from your local workstation. The parser will extract locus tags, coordinates, translations, and sliding GC statistics."),
@@ -275,7 +275,7 @@ mod_ingest_ui <- function(id) {
                 class = "mt-3",
                 shiny::actionButton(
                   ns("btn_upload_gbk"),
-                  "Ingest GenBank File",
+                  "Import GenBank",
                   class = "btn-primary"
                 )
               )
@@ -284,7 +284,7 @@ mod_ingest_ui <- function(id) {
 
           # TAB 4: Existing PHANTOM Run Directory
           bslib::nav_panel(
-            title = "PHANTOM Run Directory",
+            title = "Import Pipeline Directory",
             shiny::div(
               class = "p-3",
               shiny::p(class = "text-muted mb-3", "Import an entire previously completed PHANTOM Snakemake execution output directory. Supports single-isolate directories or full batch multi-isolate run outputs."),
@@ -298,7 +298,7 @@ mod_ingest_ui <- function(id) {
                 class = "mt-3",
                 shiny::actionButton(
                   ns("btn_import_phantom"),
-                  "Import Pipeline Annotations",
+                  "Import Annotations",
                   class = "btn-primary"
                 )
               )
@@ -307,7 +307,7 @@ mod_ingest_ui <- function(id) {
 
           # TAB 5: NCBI Entrez Query
           bslib::nav_panel(
-            title = "NCBI Entrez Query",
+            title = "Fetch from NCBI Entrez",
             shiny::div(
               class = "p-3",
               shiny::p(class = "text-muted mb-3", "Directly fetch and ingest published phage genomes from NCBI GenBank via Entrez with automated exponential backoff retry."),
@@ -330,8 +330,46 @@ mod_ingest_ui <- function(id) {
                 class = "mt-3",
                 shiny::actionButton(
                   ns("btn_fetch_ncbi"),
-                  "Fetch & Ingest from NCBI",
+                  "Fetch & Import Genome",
                   class = "btn-success"
+                )
+              )
+            )
+          ),
+
+          # TAB 6: GeneMarkS Predictions Upload
+          bslib::nav_panel(
+            title = "Upload GeneMarkS (.gff/.lst)",
+            shiny::div(
+              class = "p-3",
+              shiny::p(class = "text-muted mb-3", "Upload GeneMarkS or GeneMarkS-2 gene prediction outputs (.gff, .gff3, .gtf, or .lst) and attach them to an existing phage isolate in the database."),
+              bslib::layout_columns(
+                col_widths = c(6, 6),
+                shiny::selectInput(
+                  ns("gms_phage_id"),
+                  "Target Phage Isolate",
+                  choices = NULL,
+                  width = "100%"
+                ),
+                shiny::fileInput(
+                  ns("gms_file"),
+                  "Select GeneMarkS File (.gff / .lst)",
+                  accept = c(".gff", ".gff3", ".gtf", ".lst"),
+                  width = "100%"
+                )
+              ),
+              shiny::checkboxInput(
+                ns("gms_replace"),
+                "Replace existing predictions from the same caller",
+                value = TRUE
+              ),
+              shiny::div(
+                class = "mt-3",
+                shiny::actionButton(
+                  ns("btn_upload_gms"),
+                  "Import GeneMarkS Predictions",
+                  class = "btn-primary",
+                  icon = shiny::icon("upload")
                 )
               )
             )
@@ -393,7 +431,15 @@ mod_ingest_server <- function(id, pool) {
 
     # Save Settings to config.yaml
     shiny::observeEvent(input$btn_save_config, {
+      existing_cfg <- tryCatch(read_phantom_config(), error = function(e) get_default_phantom_settings())
+      existing_gms <- if (!is.null(existing_cfg$settings$genemarks)) {
+        existing_cfg$settings$genemarks
+      } else {
+        get_default_phantom_settings()$settings$genemarks
+      }
+
       settings_payload <- list(
+        genemarks = existing_gms,
         pharokka = list(
           gene_predictor = input$cfg_gene_predictor,
           genetic_code = as.integer(input$cfg_genetic_code),
@@ -521,15 +567,19 @@ mod_ingest_server <- function(id, pool) {
         }
 
         # Check for completion
-        if (updated_job$status == "completed") {
+        if (updated_job$status == "completed" && !isTRUE(updated_job$ingested)) {
           status_msg(list(
             type = "info",
-            text = sprintf("PHANTOM execution completed! Ingesting annotations for '%s'...", updated_job$isolate_id)
+            text = sprintf("PHANTOM execution completed! Auto-ingesting annotations for '%s'...", updated_job$isolate_id)
           ))
 
           # Trigger automatic SQLite ingestion
           tryCatch({
-            parsed <- ingest_phantom_dir(updated_job$output_dir)
+            # Prefer output_dir or run_dir
+            target_dir <- if (!is.null(updated_job$output_dir)) updated_job$output_dir else updated_job$run_dir
+            manifest_file <- if (!is.null(updated_job$manifest_file)) updated_job$manifest_file else file.path(target_dir, "pharos_manifest.json")
+
+            parsed <- ingest_phantom_dir(target_dir)
             db_insert_phage_transaction(
               pool = pool,
               phage_df = parsed$phages,
@@ -537,11 +587,15 @@ mod_ingest_server <- function(id, pool) {
               annotations_df = parsed$annotations,
               safety_flags_df = parsed$safety_flags,
               gc_tracks_df = parsed$gc_tracks,
-              phantom_run_df = parsed$phantom_run
+              phantom_run_df = parsed$phantom_run,
+              gene_predictions_df = parsed$gene_predictions
             )
+            updated_job$ingested <- TRUE
+            active_job(updated_job)
+
             status_msg(list(
               type = "success",
-              text = sprintf("Successfully annotated and ingested '%s' into Pharos database (%d features, %d safety flags)!",
+              text = sprintf("Successfully annotated and auto-ingested '%s' into Pharos database (%d features, %d safety flags)!",
                              updated_job$isolate_id,
                              nrow(parsed$features),
                              nrow(parsed$safety_flags))
@@ -569,15 +623,20 @@ mod_ingest_server <- function(id, pool) {
         return(shiny::tags$span(class = "badge bg-secondary", "Idle"))
       }
       if (job$status == "running") {
-        milestone <- detect_pipeline_milestone(read_job_log_tail(job, 15))
+        prog_pct <- if (!is.null(job$progress) && job$progress > 0) paste0(" (", round(job$progress * 100), "%)") else ""
+        stage_desc <- if (!is.null(job$current_stage) && nzchar(job$current_stage) && job$current_stage != "Initializing") {
+          job$current_stage
+        } else {
+          detect_pipeline_milestone(read_job_log_tail(job, 15))$stage
+        }
         return(shiny::tags$span(
           class = "badge bg-primary d-flex align-items-center gap-1",
           shiny::tags$span(class = "spinner-border spinner-border-sm"),
-          paste0("Running: ", milestone$stage)
+          paste0("Running: ", stage_desc, prog_pct)
         ))
       }
       if (job$status == "completed") {
-        return(shiny::tags$span(class = "badge bg-success", "Completed & Ingested"))
+        return(shiny::tags$span(class = "badge bg-success", "Completed & Ingested (100%)"))
       }
       if (job$status == "failed") {
         return(shiny::tags$span(class = "badge bg-danger", "Execution Failed"))
@@ -621,7 +680,8 @@ mod_ingest_server <- function(id, pool) {
             annotations_df = parsed$annotations,
             safety_flags_df = parsed$safety_flags,
             gc_tracks_df = parsed$gc_tracks,
-            phantom_run_df = parsed$phantom_run
+            phantom_run_df = parsed$phantom_run,
+            gene_predictions_df = parsed$gene_predictions
           )
           status_msg(list(
             type = "success",
@@ -664,6 +724,59 @@ mod_ingest_server <- function(id, pool) {
           refresh_trigger(refresh_trigger() + 1)
         }, error = function(e) {
           status_msg(list(type = "danger", text = paste0("NCBI fetch error: ", e$message)))
+        })
+      })
+    })
+
+    # Populate target phage isolate dropdown for GeneMarkS upload
+    shiny::observe({
+      refresh_trigger()
+      shiny::req(pool)
+      phages <- tryCatch(
+        DBI::dbGetQuery(pool, "SELECT phage_id, organism FROM phages ORDER BY phage_id ASC"),
+        error = function(e) data.frame()
+      )
+      if (nrow(phages) > 0) {
+        labels <- ifelse(
+          !is.na(phages$organism) & nzchar(phages$organism),
+          paste0(phages$phage_id, " (", phages$organism, ")"),
+          phages$phage_id
+        )
+        choices <- stats::setNames(phages$phage_id, labels)
+        curr <- shiny::isolate(input$gms_phage_id)
+        sel <- if (!is.null(curr) && nzchar(curr) && curr %in% phages$phage_id) curr else phages$phage_id[1]
+        shiny::updateSelectInput(session, "gms_phage_id", choices = choices, selected = sel)
+      } else {
+        shiny::updateSelectInput(session, "gms_phage_id", choices = character(0))
+      }
+    })
+
+    # Tab 6: Upload GeneMarkS (.gff/.lst)
+    shiny::observeEvent(input$btn_upload_gms, {
+      shiny::req(input$gms_phage_id, input$gms_file)
+      shiny::withProgress(message = "Parsing GeneMarkS predictions...", {
+        tryCatch({
+          preds <- parse_genemarks_file(
+            file_path = input$gms_file$datapath,
+            phage_id = input$gms_phage_id
+          )
+          db_insert_gene_predictions(
+            pool = pool,
+            phage_id = input$gms_phage_id,
+            predictions_df = preds,
+            replace_caller = isTRUE(input$gms_replace)
+          )
+          status_msg(list(
+            type = "success",
+            text = sprintf(
+              "Imported %d GeneMarkS predictions for isolate '%s'.",
+              nrow(preds),
+              input$gms_phage_id
+            )
+          ))
+          refresh_trigger(refresh_trigger() + 1)
+        }, error = function(e) {
+          status_msg(list(type = "danger", text = paste0("GeneMarkS import failed: ", e$message)))
         })
       })
     })
