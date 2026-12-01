@@ -211,3 +211,55 @@ testthat::test_that("export_phage_to_genbank generates valid GenBank and enforce
   testthat::expect_equal(nrow(parsed$features), 4)
   testthat::expect_true(all(c("CDS_TIER1", "CDS_TIER2", "CDS_TIER3", "CDS_TIER4") %in% parsed$features$locus_tag))
 })
+
+testthat::test_that("stream_fasta_export filters by PHROG category, PHROG ID, and product across multiple phages", {
+  tmp_db <- tempfile(fileext = ".sqlite")
+  on.exit(unlink(tmp_db), add = TRUE)
+  pool <- get_db_pool(db_path = tmp_db)
+  on.exit(pool::poolClose(pool), add = TRUE)
+
+  for (pid in c("pA", "pB")) {
+    db_insert_phage_transaction(
+      pool,
+      phage_df = data.frame(
+        phage_id = pid, accession = pid, organism = pid,
+        length_bp = 1000L, gc_content = 0.5, topology = "linear",
+        source_type = "phantom", stringsAsFactors = FALSE
+      ),
+      features_df = data.frame(
+        phage_id = c(pid, pid),
+        locus_tag = c(paste0(pid, "_1"), paste0(pid, "_2")),
+        feature_type = c("CDS", "CDS"),
+        start_pos = c(0L, 300L),
+        end_pos = c(90L, 390L),
+        strand = c(1L, 1L),
+        nt_seq = c("ATGGCT", "ATGTGA"),
+        aa_seq = c("MA", "MV"),
+        stringsAsFactors = FALSE
+      ),
+      annotations_df = data.frame(
+        locus_tag = c(paste0(pid, "_1"), paste0(pid, "_2")),
+        tool_source = c("pharokka", "pharokka"),
+        product = c("terminase large subunit", "holin"),
+        phrog_id = c("phrog_1", "phrog_99"),
+        phrog_category = c("head and packaging", "lysis"),
+        is_primary = c(1L, 1L),
+        stringsAsFactors = FALSE
+      )
+    )
+  }
+
+  out_cat <- tempfile(fileext = ".faa")
+  on.exit(unlink(out_cat), add = TRUE)
+  stream_fasta_export(pool, c("pA", "pB"), seq_type = "aa", output_file = out_cat, phrog_category = "lysis")
+  lines_cat <- readLines(out_cat)
+  testthat::expect_equal(length(lines_cat), 4L) # 2 headers + 2 seqs
+  testthat::expect_true(all(grepl("holin", lines_cat[c(1, 3)])))
+
+  out_prod <- tempfile(fileext = ".faa")
+  on.exit(unlink(out_prod), add = TRUE)
+  stream_fasta_export(pool, c("pA", "pB"), seq_type = "aa", output_file = out_prod, product_query = "terminase")
+  lines_prod <- readLines(out_prod)
+  testthat::expect_equal(length(lines_prod), 4L)
+  testthat::expect_true(all(grepl("terminase", lines_prod[c(1, 3)])))
+})

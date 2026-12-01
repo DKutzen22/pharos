@@ -94,16 +94,53 @@ testthat::test_that("parse_blast_xml handles empty or invalid XML gracefully", {
 })
 
 testthat::test_that("run_ncbi_blast handles empty sequence, database selection, and mock fallback", {
+  # Default database for protein BLAST should be ClusteredNR (nr_cluster_seq)
+  db_formals <- eval(formals(run_ncbi_blast)$database)
+  testthat::expect_equal(db_formals[1], "nr_cluster_seq")
+  testthat::expect_true(all(c("nr_cluster_seq", "swissprot", "refseq_protein", "nr", "pdb", "nt") %in% db_formals))
+
   empty_res <- run_ncbi_blast("")
   testthat::expect_equal(nrow(empty_res), 0)
 
+  empty_res_clustered <- run_ncbi_blast("", program = "blastp", database = "nr_cluster_seq")
+  testthat::expect_equal(nrow(empty_res_clustered), 0)
+
   empty_res_swissprot <- run_ncbi_blast("", database = "swissprot")
   testthat::expect_equal(nrow(empty_res_swissprot), 0)
+
+  empty_res_blastn <- run_ncbi_blast("", program = "blastn", database = "nt")
+  testthat::expect_equal(nrow(empty_res_blastn), 0)
+
+  empty_res_blastn_refseq <- run_ncbi_blast("", program = "blastn", database = "refseq_representative_genomes")
+  testthat::expect_equal(nrow(empty_res_blastn_refseq), 0)
 
   # Mock fallback with mock_blast_results
   mock_res <- mock_blast_results("MKLLVLLLLAAFAVVAAPEEK", program = "blastp", max_hits = 5)
   testthat::expect_true(nrow(mock_res) > 0)
   testthat::expect_true("accession" %in% colnames(mock_res))
+})
+
+testthat::test_that("run_ncbi_blast submits nr_cluster_seq for blastp and nt for blastn by default", {
+  captured_bodies <- list()
+  testthat::local_mocked_bindings(
+    POST = function(url, body = NULL, ...) {
+      captured_bodies[[length(captured_bodies) + 1]] <<- body
+      NULL
+    },
+    .package = "httr"
+  )
+
+  # Default blastp -> nr_cluster_seq
+  res_p <- run_ncbi_blast("MKLLVLLLLAAFAVVAAPEEK", program = "blastp", mock_fallback = TRUE)
+  testthat::expect_true(nrow(res_p) > 0)
+  testthat::expect_equal(captured_bodies[[1]]$PROGRAM, "blastp")
+  testthat::expect_equal(captured_bodies[[1]]$DATABASE, "nr_cluster_seq")
+
+  # Default blastn -> nt
+  res_n <- run_ncbi_blast("ATGGCTAGCTAGCTAGCTAG", program = "blastn", mock_fallback = TRUE)
+  testthat::expect_true(nrow(res_n) > 0)
+  testthat::expect_equal(captured_bodies[[2]]$PROGRAM, "blastn")
+  testthat::expect_equal(captured_bodies[[2]]$DATABASE, "nt")
 })
 
 testthat::test_that("curate_feature_annotation performs atomic primary promotion in SQLite", {
@@ -220,4 +257,208 @@ testthat::test_that("curate_feature_annotation errors informatively for missing 
     curate_feature_annotation(pool, "NON_EXISTENT_LOCUS", "some product"),
     "No feature found matching locus tag"
   )
+})
+
+testthat::test_that("annotation history records curations and supports rewind", {
+  tmp_db <- tempfile(fileext = ".sqlite")
+  on.exit(unlink(tmp_db), add = TRUE)
+  pool <- get_db_pool(db_path = tmp_db)
+  on.exit(pool::poolClose(pool), add = TRUE)
+
+  phage_df <- data.frame(
+    phage_id = "hist_phage",
+    accession = "HIST01",
+    organism = "Test phage",
+    length_bp = 1000L,
+    gc_content = 50.0,
+    topology = "linear",
+    source_type = "genbank",
+    stringsAsFactors = FALSE
+  )
+  feat_df <- data.frame(
+    phage_id = "hist_phage",
+    locus_tag = "HIST_01",
+    feature_type = "CDS",
+    start_pos = 10L,
+    end_pos = 310L,
+    strand = 1L,
+    nt_seq = paste(rep("ATG", 100), collapse = ""),
+    aa_seq = paste(rep("M", 100), collapse = ""),
+    stringsAsFactors = FALSE
+  )
+  annot_df <- data.frame(
+    locus_tag = "HIST_01",
+    tool_source = "genbank",
+    product = "original protein",
+    phrog_category = "unknown function",
+    is_primary = 1L,
+    stringsAsFactors = FALSE
+  )
+  db_insert_phage_transaction(pool, phage_df, feat_df, annot_df)
+
+  curate_feature_annotation(pool, "HIST_01", "curated capsid", notes = "First curation")
+  feats <- query_features_drilldown(pool, "hist_phage")
+  hist_df <- query_annotation_history(pool, feats$feature_id[1])
+
+  testthat::expect_equal(nrow(hist_df), 2)
+  testthat::expect_true(all(c("initial", "curated") %in% hist_df$action_type))
+
+  init_id <- hist_df$history_id[hist_df$action_type == "initial"][1]
+  rewind_annotation_history(pool, init_id)
+
+  feats_after <- query_features_drilldown(pool, "hist_phage")
+  testthat::expect_equal(feats_after$product[1], "original protein")
+  hist_after <- query_annotation_history(pool, feats$feature_id[1])
+  testthat::expect_equal(hist_after$action_type[1], "rewind")
+})
+
+testthat::test_that("db_merge_phantom_phage preserves curated calls and appends history", {
+  tmp_db <- tempfile(fileext = ".sqlite")
+  on.exit(unlink(tmp_db), add = TRUE)
+  pool <- get_db_pool(db_path = tmp_db)
+  on.exit(pool::poolClose(pool), add = TRUE)
+
+  phage_df <- data.frame(
+    phage_id = "merge_phage",
+    accession = "MRG01",
+    organism = "Test phage",
+    length_bp = 1000L,
+    gc_content = 50.0,
+    topology = "unknown",
+    source_type = "genbank",
+    stringsAsFactors = FALSE
+  )
+  feat_df <- data.frame(
+    phage_id = "merge_phage",
+    locus_tag = "MRG_01",
+    feature_type = "CDS",
+    start_pos = 10L,
+    end_pos = 310L,
+    strand = 1L,
+    nt_seq = paste(rep("ATG", 100), collapse = ""),
+    aa_seq = paste(rep("M", 100), collapse = ""),
+    stringsAsFactors = FALSE
+  )
+  annot_df <- data.frame(
+    locus_tag = "MRG_01",
+    tool_source = "genbank",
+    product = "hypothetical protein",
+    phrog_category = "unknown function",
+    is_primary = 1L,
+    stringsAsFactors = FALSE
+  )
+  db_insert_phage_transaction(pool, phage_df, feat_df, annot_df)
+  curate_feature_annotation(pool, "MRG_01", "user curated terminase")
+
+  bundle <- list(
+    phantom_run = data.frame(run_name = "run_merge", stringsAsFactors = FALSE),
+    phages = data.frame(
+      phage_id = "merge_phage", accession = "MRG01", organism = "Test phage",
+      length_bp = 1000L, gc_content = 50.0, topology = "circular",
+      source_type = "phantom", checkv_quality = "Complete",
+      checkv_completeness = 100.0, kmer_freq = 1.0, notes = "CheckV",
+      stringsAsFactors = FALSE
+    ),
+    features = data.frame(
+      phage_id = "merge_phage", locus_tag = "PHANTOM_01", feature_type = "CDS",
+      start_pos = 10L, end_pos = 310L, strand = 1L,
+      nt_seq = paste(rep("ATG", 100), collapse = ""),
+      aa_seq = paste(rep("M", 100), collapse = ""),
+      stringsAsFactors = FALSE
+    ),
+    annotations = data.frame(
+      locus_tag = "PHANTOM_01", tool_source = "pharokka",
+      product = "terminase large subunit", phrog_id = "phrog_1",
+      phrog_category = "head and packaging", is_primary = 1L,
+      stringsAsFactors = FALSE
+    )
+  )
+
+  db_merge_phantom_phage(pool, bundle, target_phage_id = "merge_phage")
+
+  feats_after <- query_features_drilldown(pool, "merge_phage")
+  testthat::expect_equal(feats_after$product[1], "user curated terminase")
+  annots_after <- query_annotations_by_locus(pool, "MRG_01")
+  testthat::expect_true("pharokka" %in% annots_after$tool_source)
+  testthat::expect_equal(annots_after$is_primary[annots_after$tool_source == "pharokka"][1], 0L)
+})
+
+testthat::test_that("update_phage_metadata blocks NCBI phages and updates non-NCBI phages", {
+  tmp_db <- tempfile(fileext = ".sqlite")
+  on.exit(unlink(tmp_db), add = TRUE)
+  pool <- get_db_pool(db_path = tmp_db)
+  on.exit(pool::poolClose(pool), add = TRUE)
+
+  ncbi_df <- data.frame(
+    phage_id = "ncbi_p", accession = "NC_001", organism = "NCBI",
+    length_bp = 500L, gc_content = 50.0, topology = "linear",
+    source_type = "ncbi", stringsAsFactors = FALSE
+  )
+  gbk_df <- data.frame(
+    phage_id = "gbk_p", accession = "GBK01", organism = "Local",
+    length_bp = 500L, gc_content = 50.0, topology = "unknown",
+    source_type = "genbank", stringsAsFactors = FALSE
+  )
+  db_insert_phage_transaction(pool, ncbi_df)
+  db_insert_phage_transaction(pool, gbk_df)
+
+  testthat::expect_error(update_phage_metadata(pool, "ncbi_p", new_accession = "NEW"), "NCBI")
+  update_phage_metadata(pool, "ncbi_p", new_host = "Escherichia coli")
+  ncbi_row <- DBI::dbGetQuery(pool, "SELECT host FROM phages WHERE phage_id = 'ncbi_p'")
+  testthat::expect_equal(ncbi_row$host[1], "Escherichia coli")
+
+  update_phage_metadata(pool, "gbk_p", new_phage_id = "gbk_renamed", new_accession = "ACC_NEW", new_topology = "circular", new_host = "Salmonella enterica")
+  row <- DBI::dbGetQuery(pool, "SELECT phage_id, accession, topology, host FROM phages WHERE phage_id = 'gbk_renamed'")
+  testthat::expect_equal(nrow(row), 1)
+  testthat::expect_equal(row$accession[1], "ACC_NEW")
+  testthat::expect_equal(row$topology[1], "circular")
+  testthat::expect_equal(row$host[1], "Salmonella enterica")
+})
+
+testthat::test_that("insert_custom_gene validates input, translates nt_seq, and records history", {
+  tmp_db <- tempfile(fileext = ".sqlite")
+  on.exit(unlink(tmp_db), add = TRUE)
+  pool <- get_db_pool(db_path = tmp_db)
+  on.exit(pool::poolClose(pool), add = TRUE)
+
+  db_insert_phage_transaction(pool, data.frame(
+    phage_id = "cust_p", accession = "CUST01", organism = "Custom",
+    length_bp = 1000L, gc_content = 50.0, topology = "linear",
+    source_type = "genbank", stringsAsFactors = FALSE
+  ))
+
+  insert_custom_gene(
+    pool = pool, phage_id = "cust_p", locus_tag = "CUST_CDS_1",
+    start_pos = 0L, end_pos = 9L, strand = 1L,
+    product = "custom holin", nt_seq = "ATGGCCTAA"
+  )
+  feats <- query_features_drilldown(pool, "cust_p")
+  testthat::expect_equal(nrow(feats), 1)
+  testthat::expect_equal(feats$locus_tag[1], "CUST_CDS_1")
+  testthat::expect_true(nzchar(feats$aa_seq[1]))
+  testthat::expect_error(
+    insert_custom_gene(pool, "cust_p", "CUST_CDS_1", 10L, 20L),
+    "already exists"
+  )
+})
+
+testthat::test_that("db_delete_phage removes phage and cascades child records", {
+  tmp_db <- tempfile(fileext = ".sqlite")
+  on.exit(unlink(tmp_db), add = TRUE)
+  pool <- get_db_pool(db_path = tmp_db)
+  on.exit(pool::poolClose(pool), add = TRUE)
+
+  db_insert_phage_transaction(pool, data.frame(
+    phage_id = "del_p", accession = "DEL01", organism = "Delete Me",
+    length_bp = 1000L, gc_content = 50.0, topology = "linear",
+    source_type = "genbank", stringsAsFactors = FALSE
+  ))
+  insert_custom_gene(pool, "del_p", "DEL_CDS_1", 0L, 9L, 1L, "test protein", nt_seq = "ATGGCCTAA")
+
+  db_delete_phage(pool, "del_p")
+
+  testthat::expect_equal(nrow(DBI::dbGetQuery(pool, "SELECT 1 FROM phages WHERE phage_id = 'del_p'")), 0)
+  testthat::expect_equal(nrow(DBI::dbGetQuery(pool, "SELECT 1 FROM features WHERE phage_id = 'del_p'")), 0)
+  testthat::expect_equal(nrow(DBI::dbGetQuery(pool, "SELECT 1 FROM annotation_history WHERE phage_id = 'del_p'")), 0)
+  testthat::expect_error(db_delete_phage(pool, "del_p"), "No phage found")
 })
