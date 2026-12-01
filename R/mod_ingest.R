@@ -30,19 +30,28 @@ mod_ingest_ui <- function(id) {
         bslib::navset_card_tab(
           title = NULL,
 
-          # TAB 1: Run PHANTOM Directly
+          # TAB 1: PHANTOM Pipeline (with Run Pipeline, Parameters, and Import Output subpages)
           bslib::nav_panel(
-            title = "Run Pipeline (PHANTOM)",
+            title = "PHANTOM Pipeline",
             shiny::div(
-              class = "p-3",
+              class = "pt-3",
+              bslib::navset_pill(
+                id = ns("pipeline_subtabs"),
+                bslib::nav_panel(
+                  title = "Run Pipeline",
+                  shiny::div(
+                    class = "p-3",
               shiny::p(class = "text-muted mb-3", "Upload an assembled phage FASTA/FASTQ file. Pharos will launch PHANTOM asynchronously in the background, run Snakemake annotation rules, and automatically ingest the output into SQLite when complete."),
               bslib::layout_columns(
                 col_widths = c(6, 6),
-                shiny::fileInput(
-                  ns("fasta_file"),
-                  "Upload Phage FASTA / FASTQ File",
-                  accept = c(".fasta", ".fa", ".fna", ".fastq", ".fq", ".gz"),
-                  width = "100%"
+                shiny::div(
+                  shiny::fileInput(
+                    ns("fasta_file"),
+                    "Upload Phage FASTA / FASTQ File",
+                    accept = c(".fasta", ".fa", ".fna", ".fastq", ".fq", ".gz"),
+                    width = "100%"
+                  ),
+                  shiny::uiOutput(ns("staged_fasta_info"))
                 ),
                 shiny::textInput(
                   ns("pipeline_isolate_id"),
@@ -83,12 +92,18 @@ mod_ingest_ui <- function(id) {
                 )
               ),
               shiny::div(
-                class = "mt-3 d-flex align-items-center gap-3",
+                class = "mt-3 d-flex align-items-center gap-3 flex-wrap",
                 shiny::actionButton(
                   ns("btn_start_pipeline"),
                   "Launch Pipeline",
                   class = "btn-primary",
                   icon = shiny::icon("play")
+                ),
+                shiny::actionButton(
+                  ns("btn_cancel_pipeline"),
+                  "Cancel Job",
+                  class = "btn-outline-danger",
+                  icon = shiny::icon("stop")
                 ),
                 shiny::uiOutput(ns("pipeline_status_badge"))
               ),
@@ -106,9 +121,9 @@ mod_ingest_ui <- function(id) {
             )
           ),
 
-          # TAB 2: Pipeline Settings Menu (NEW)
+          # Subpage 2: Pipeline Parameters
           bslib::nav_panel(
-            title = "Pipeline Parameters",
+            title = "Parameters",
             shiny::div(
               class = "p-3",
               shiny::p(class = "text-muted mb-3", "Dynamically tune biological cutoffs, genetic codes, e-value thresholds, and QC parameters in PHANTOM's config.yaml before triggering a run."),
@@ -259,32 +274,9 @@ mod_ingest_ui <- function(id) {
             )
           ),
 
-          # TAB 3: Local GenBank
+          # Subpage 3: Import Existing PHANTOM Run Directory
           bslib::nav_panel(
-            title = "Upload GenBank (.gbk/.gbff)",
-            shiny::div(
-              class = "p-3",
-              shiny::p(class = "text-muted mb-3", "Upload an annotated GenBank or GBFF file from your local workstation. The parser will extract locus tags, coordinates, translations, and sliding GC statistics."),
-              shiny::fileInput(
-                ns("gbk_file"),
-                "Select GenBank / GBFF File",
-                accept = c(".gbk", ".gbff", ".gb"),
-                width = "100%"
-              ),
-              shiny::div(
-                class = "mt-3",
-                shiny::actionButton(
-                  ns("btn_upload_gbk"),
-                  "Import GenBank",
-                  class = "btn-primary"
-                )
-              )
-            )
-          ),
-
-          # TAB 4: Existing PHANTOM Run Directory
-          bslib::nav_panel(
-            title = "Import Pipeline Directory",
+            title = "Import Results",
             shiny::div(
               class = "p-3",
               shiny::p(class = "text-muted mb-3", "Import an entire previously completed PHANTOM Snakemake execution output directory. Supports single-isolate directories or full batch multi-isolate run outputs."),
@@ -303,11 +295,73 @@ mod_ingest_ui <- function(id) {
                 )
               )
             )
+          )
+              )
+            )
+          ),
+
+          # TAB 2: Combined Local FASTA & GenBank Import
+          bslib::nav_panel(
+            title = "Upload FASTA / GenBank",
+            shiny::div(
+              class = "p-3",
+              bslib::layout_columns(
+                col_widths = c(6, 6),
+                shiny::div(
+                  class = "p-3 border rounded-3 bg-white h-100",
+                  shiny::tags$h6(class = "fw-bold text-main mb-2", "FASTA Genomes (Batch or Single)"),
+                  shiny::p(class = "text-muted fs-7 mb-3", "Import unannotated phage genomes from a folder of FASTA files or uploaded FASTA files, then run PHANTOM on them."),
+                  shiny::textInput(
+                    ns("fasta_batch_dir"),
+                    "Folder Path Containing FASTA Files (.fasta, .fa, .fna)",
+                    placeholder = "e.g. /path/to/fasta_folder",
+                    width = "100%"
+                  ),
+                  shiny::fileInput(
+                    ns("fasta_batch_files"),
+                    "Or Upload FASTA File(s)",
+                    multiple = TRUE,
+                    accept = c(".fasta", ".fa", ".fna", ".fas"),
+                    width = "100%"
+                  ),
+                  shiny::actionButton(
+                    ns("btn_import_fasta_batch"),
+                    "Import FASTA(s)",
+                    class = "btn-primary mt-2",
+                    icon = shiny::icon("file-import")
+                  )
+                ),
+                shiny::div(
+                  class = "p-3 border rounded-3 bg-white h-100",
+                  shiny::tags$h6(class = "fw-bold text-main mb-2", "Annotated GenBank (.gbk / .gbff)"),
+                  shiny::p(class = "text-muted fs-7 mb-3", "Import annotated GenBank or GBFF records from a folder or uploaded files to extract locus tags, coordinates, translations, and sliding GC statistics."),
+                  shiny::textInput(
+                    ns("gbk_batch_dir"),
+                    "Folder Path Containing GenBank Files (.gbk, .gbff, .gb)",
+                    placeholder = "e.g. /path/to/gbk_folder",
+                    width = "100%"
+                  ),
+                  shiny::fileInput(
+                    ns("gbk_file"),
+                    "Or Upload GenBank / GBFF File(s)",
+                    multiple = TRUE,
+                    accept = c(".gbk", ".gbff", ".gb"),
+                    width = "100%"
+                  ),
+                  shiny::actionButton(
+                    ns("btn_upload_gbk"),
+                    "Import GenBank(s)",
+                    class = "btn-primary mt-2",
+                    icon = shiny::icon("upload")
+                  )
+                )
+              )
+            )
           ),
 
           # TAB 5: NCBI Entrez Query
           bslib::nav_panel(
-            title = "Fetch from NCBI Entrez",
+            title = "Fetch from NCBI",
             shiny::div(
               class = "p-3",
               shiny::p(class = "text-muted mb-3", "Directly fetch and ingest published phage genomes from NCBI GenBank via Entrez with automated exponential backoff retry."),
@@ -385,13 +439,16 @@ mod_ingest_ui <- function(id) {
 #'
 #' @param id Module namespace id.
 #' @param pool SQLite database pool.
+#' @param pipeline_prep Optional reactiveVal carrying pre-populated \code{phage_id} and \code{fasta_path} from the Phage Catalog.
 #' @return A reactive value invalidation trigger for sibling modules.
 #' @export
-mod_ingest_server <- function(id, pool) {
+mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
   shiny::moduleServer(id, function(input, output, session) {
     refresh_trigger <- shiny::reactiveVal(0)
     status_msg <- shiny::reactiveVal(NULL)
     cfg_status_msg <- shiny::reactiveVal(NULL)
+    staged_fasta_path <- shiny::reactiveVal(NULL)
+    staged_fasta_label <- shiny::reactiveVal(NULL)
 
     # Active Pipeline Job State
     active_job <- shiny::reactiveVal(NULL)
@@ -509,9 +566,30 @@ mod_ingest_server <- function(id, pool) {
       shiny::tags$span(class = paste0("text-", msg$type, " fw-bold ms-2"), msg$text)
     })
 
-    # Auto-infer isolate name from uploaded FASTA file
+    # Pre-populate PHANTOM Pipeline Runner when staged from Phage Catalog
+    if (!is.null(pipeline_prep)) {
+      shiny::observeEvent(pipeline_prep(), {
+        prep <- pipeline_prep()
+        if (is.null(prep)) return()
+        shiny::updateTextInput(session, "pipeline_isolate_id", value = prep$phage_id)
+        staged_fasta_path(prep$fasta_path)
+        staged_fasta_label(paste0(prep$phage_id, ".fasta (staged from Phage Catalog)"))
+        shiny::showNotification(
+          sprintf("Pre-loaded FASTA for '%s'.", prep$phage_id),
+          type = "message"
+        )
+        status_msg(list(
+          type = "info",
+          text = sprintf("Pre-loaded FASTA for '%s'. Review parameters and click 'Launch PHANTOM Pipeline'.", prep$phage_id)
+        ))
+      }, ignoreNULL = TRUE)
+    }
+
+    # Auto-infer isolate name from uploaded FASTA file (uploaded file takes precedence over staged FASTA)
     shiny::observeEvent(input$fasta_file, {
       shiny::req(input$fasta_file)
+      staged_fasta_path(NULL)
+      staged_fasta_label(NULL)
       base <- sub("\\.(fasta|fa|fna|fastq|fq|gz)$", "", input$fasta_file$name, ignore.case = TRUE)
       base <- sub("\\.fasta$", "", base, ignore.case = TRUE)
       clean_base <- gsub("[^A-Za-z0-9_-]", "_", base)
@@ -520,17 +598,28 @@ mod_ingest_server <- function(id, pool) {
 
     # Start PHANTOM Job
     shiny::observeEvent(input$btn_start_pipeline, {
-      shiny::req(input$fasta_file)
+      has_upload <- !is.null(input$fasta_file)
+      staged_path <- staged_fasta_path()
+      has_staged <- !is.null(staged_path) && nzchar(staged_path) && file.exists(staged_path)
+      if (!has_upload && !has_staged) {
+        status_msg(list(type = "warning", text = "Please upload a FASTA/FASTQ file or stage a phage from the Phage Catalog first."))
+        return()
+      }
+
+      fasta_path <- if (has_upload) input$fasta_file$datapath else staged_path
       iso_id <- trimws(input$pipeline_isolate_id)
-      if (!nzchar(iso_id)) {
+      if (!nzchar(iso_id) && has_upload) {
         iso_id <- sub("\\.(fasta|fa|fna|fastq|fq|gz)$", "", input$fasta_file$name, ignore.case = TRUE)
+        iso_id <- gsub("[^A-Za-z0-9_-]", "_", iso_id)
+      } else if (!nzchar(iso_id) && has_staged) {
+        iso_id <- sub("\\.(fasta|fa|fna|fastq|fq|gz)$", "", basename(staged_path), ignore.case = TRUE)
         iso_id <- gsub("[^A-Za-z0-9_-]", "_", iso_id)
       }
 
       job <- tryCatch({
         start_phantom_job(
           isolate_id = iso_id,
-          input_file_path = input$fasta_file$datapath,
+          input_file_path = fasta_path,
           cores = input$pipeline_cores,
           executor = input$pipeline_executor,
           program = input$pipeline_program
@@ -548,6 +637,39 @@ mod_ingest_server <- function(id, pool) {
         ))
       }
     })
+
+    # Cancel active detached PHANTOM Job
+    shiny::observeEvent(input$btn_cancel_pipeline, {
+      job <- active_job()
+      if (is.null(job) || job$status != "running") {
+        shiny::showNotification("No running PHANTOM job to cancel.", type = "warning", session = session)
+        return()
+      }
+      cancelled <- cancel_phantom_job(job)
+      active_job(cancelled)
+      status_msg(list(
+        type = "warning",
+        text = sprintf("Cancelled PHANTOM job '%s' for isolate '%s'.", job$job_id, job$isolate_id)
+      ))
+    }, ignoreInit = TRUE)
+
+    # Re-attach any detached PHANTOM job on session startup
+    shiny::observeEvent(TRUE, {
+      pending <- tryCatch(discover_pending_phantom_jobs(), error = function(e) list())
+      if (length(pending) > 0) {
+        j <- pending[[1]]
+        j$status <- "running" # Let the polling observer check PID/completion and auto-ingest
+        active_job(j)
+        logs <- read_job_log_tail(j, n_lines = 40)
+        if (length(logs) > 0) {
+          live_log_text(paste(logs, collapse = "\n"))
+        }
+        status_msg(list(
+          type = "info",
+          text = sprintf("Re-attached to PHANTOM job '%s' for isolate '%s'.", j$job_id, j$isolate_id)
+        ))
+      }
+    }, once = TRUE)
 
     # Polling Timer for Active Pipeline Job
     shiny::observe({
@@ -580,17 +702,8 @@ mod_ingest_server <- function(id, pool) {
             manifest_file <- if (!is.null(updated_job$manifest_file)) updated_job$manifest_file else file.path(target_dir, "pharos_manifest.json")
 
             parsed <- ingest_phantom_dir(target_dir)
-            db_insert_phage_transaction(
-              pool = pool,
-              phage_df = parsed$phages,
-              features_df = parsed$features,
-              annotations_df = parsed$annotations,
-              safety_flags_df = parsed$safety_flags,
-              gc_tracks_df = parsed$gc_tracks,
-              phantom_run_df = parsed$phantom_run,
-              gene_predictions_df = parsed$gene_predictions
-            )
-            updated_job$ingested <- TRUE
+            db_merge_phantom_phage(pool, parsed, target_phage_id = updated_job$isolate_id)
+            updated_job <- mark_phantom_job_ingested(updated_job)
             active_job(updated_job)
 
             status_msg(list(
@@ -643,50 +756,105 @@ mod_ingest_server <- function(id, pool) {
       }
     })
 
-    # Tab 3: Local GenBank Upload
+    # Tab 3: Local GenBank Upload / Folder Batch Import
     shiny::observeEvent(input$btn_upload_gbk, {
-      shiny::req(input$gbk_file)
-      shiny::withProgress(message = "Parsing GenBank record...", {
+      dir_val <- if (!is.null(input$gbk_batch_dir)) trimws(as.character(input$gbk_batch_dir)) else ""
+      up_files <- input$gbk_file
+
+      file_paths <- character(0)
+      if (nzchar(dir_val)) {
+        if (!dir.exists(path.expand(dir_val))) {
+          status_msg(list(type = "danger", text = paste0("Directory does not exist: ", dir_val)))
+          return()
+        }
+        dir_files <- list.files(path.expand(dir_val), pattern = "\\.(gbk|gbff|gb)$", full.names = TRUE, ignore.case = TRUE)
+        file_paths <- c(file_paths, dir_files)
+      }
+      if (!is.null(up_files) && nrow(up_files) > 0) {
+        file_paths <- c(file_paths, up_files$datapath)
+      }
+
+      if (length(file_paths) == 0) {
+        status_msg(list(type = "warning", text = "Provide a folder path or upload at least one GenBank (.gbk/.gbff/.gb) file."))
+        return()
+      }
+
+      shiny::withProgress(message = sprintf("Parsing %d GenBank record(s)...", length(file_paths)), {
         tryCatch({
-          parsed <- parse_genbank_record(input$gbk_file$datapath, source_type = "genbank")
-          db_insert_phage_transaction(
-            pool = pool,
-            phage_df = parsed$phage,
-            features_df = parsed$features,
-            annotations_df = parsed$annotations,
-            gc_tracks_df = parsed$gc_tracks
-          )
+          n_imported <- 0L
+          n_skipped <- 0L
+          n_features <- 0L
+          existing_ids <- tryCatch(DBI::dbGetQuery(pool, "SELECT phage_id FROM phages")$phage_id, error = function(e) character(0))
+
+          for (fp in file_paths) {
+            parsed <- parse_genbank_record(fp, source_type = "genbank")
+            pid <- parsed$phage$phage_id[1]
+            if (pid %in% existing_ids) {
+              n_skipped <- n_skipped + 1L
+            } else {
+              db_insert_phage_transaction(
+                pool = pool,
+                phage_df = parsed$phage,
+                features_df = parsed$features,
+                annotations_df = parsed$annotations,
+                gc_tracks_df = parsed$gc_tracks
+              )
+              existing_ids <- c(existing_ids, pid)
+              n_imported <- n_imported + 1L
+              n_features <- n_features + nrow(parsed$features)
+            }
+          }
+
           status_msg(list(
-            type = "success",
-            text = paste0("Successfully ingested isolate: ", parsed$phage$phage_id[1], " with ", nrow(parsed$features), " annotated features.")
+            type = if (n_imported > 0L) "success" else "warning",
+            text = sprintf("GenBank import complete: %d genome(s) imported (%d features), %d skipped (already in DB).", n_imported, n_features, n_skipped)
           ))
-          refresh_trigger(refresh_trigger() + 1)
+          if (n_imported > 0L) refresh_trigger(refresh_trigger() + 1)
         }, error = function(e) {
           status_msg(list(type = "danger", text = paste0("Ingestion failed: ", e$message)))
         })
       })
     })
 
-    # Tab 4: PHANTOM Existing Run Directory Import
+    # Tab 4: PHANTOM Existing Run Directory Import (supports single isolate or entire Output folder)
     shiny::observeEvent(input$btn_import_phantom, {
       shiny::req(input$phantom_dir)
       shiny::withProgress(message = "Importing PHANTOM Snakemake run...", {
         tryCatch({
           parsed <- ingest_phantom_dir(input$phantom_dir)
-          db_insert_phage_transaction(
-            pool = pool,
-            phage_df = parsed$phages,
-            features_df = parsed$features,
-            annotations_df = parsed$annotations,
-            safety_flags_df = parsed$safety_flags,
-            gc_tracks_df = parsed$gc_tracks,
-            phantom_run_df = parsed$phantom_run,
-            gene_predictions_df = parsed$gene_predictions
-          )
+          if (is.null(parsed$phages) || nrow(parsed$phages) == 0) {
+            stop("No valid PHANTOM isolate directories found in: ", input$phantom_dir)
+          }
+
+          n_phages <- nrow(parsed$phages)
+          for (i in seq_len(n_phages)) {
+            pid <- parsed$phages$phage_id[i]
+            p_sub <- parsed$phages[i, , drop = FALSE]
+            f_sub <- if (nrow(parsed$features) > 0) parsed$features[parsed$features$phage_id == pid, , drop = FALSE] else data.frame()
+            a_sub <- if (nrow(parsed$annotations) > 0 && nrow(f_sub) > 0) {
+              parsed$annotations[parsed$annotations$locus_tag %in% f_sub$locus_tag, , drop = FALSE]
+            } else data.frame()
+            s_sub <- if (nrow(parsed$safety_flags) > 0) parsed$safety_flags[parsed$safety_flags$phage_id == pid, , drop = FALSE] else data.frame()
+            g_sub <- if (nrow(parsed$gc_tracks) > 0) parsed$gc_tracks[parsed$gc_tracks$phage_id == pid, , drop = FALSE] else data.frame()
+            gp_sub <- if (nrow(parsed$gene_predictions) > 0) parsed$gene_predictions[parsed$gene_predictions$phage_id == pid, , drop = FALSE] else data.frame()
+
+            sub_bundle <- list(
+              phantom_run = if (i == 1L) parsed$phantom_run else data.frame(),
+              phages = p_sub,
+              features = f_sub,
+              annotations = a_sub,
+              safety_flags = s_sub,
+              gc_tracks = g_sub,
+              gene_predictions = gp_sub
+            )
+            db_merge_phantom_phage(pool, sub_bundle, target_phage_id = pid)
+          }
+
           status_msg(list(
             type = "success",
-            text = sprintf("Ingested PHANTOM run '%s': %d features, %d safety flags.",
+            text = sprintf("Ingested PHANTOM run '%s' (%d isolate(s), %d features, %d safety flags).",
                            parsed$phantom_run$run_name[1],
+                           n_phages,
                            nrow(parsed$features),
                            nrow(parsed$safety_flags))
           ))
@@ -694,6 +862,59 @@ mod_ingest_server <- function(id, pool) {
         }, error = function(e) {
           status_msg(list(type = "danger", text = paste0("PHANTOM import failed: ", e$message)))
         })
+      })
+    })
+
+    # Tab 4b: Batch FASTA / Folder Import
+    shiny::observeEvent(input$btn_import_fasta_batch, {
+      dir_val <- if (!is.null(input$fasta_batch_dir)) trimws(as.character(input$fasta_batch_dir)) else ""
+      up_files <- input$fasta_batch_files
+
+      file_paths <- character(0)
+      disp_names <- character(0)
+      if (nzchar(dir_val)) {
+        if (!dir.exists(path.expand(dir_val))) {
+          status_msg(list(type = "danger", text = paste0("Directory does not exist: ", dir_val)))
+          return()
+        }
+        dir_files <- list.files(path.expand(dir_val), pattern = "\\.(fasta|fa|fna|fas)$", full.names = TRUE, ignore.case = TRUE)
+        file_paths <- c(file_paths, dir_files)
+        disp_names <- c(disp_names, basename(dir_files))
+      }
+      if (!is.null(up_files) && nrow(up_files) > 0) {
+        file_paths <- c(file_paths, up_files$datapath)
+        disp_names <- c(disp_names, up_files$name)
+      }
+
+      if (length(file_paths) == 0) {
+        status_msg(list(type = "warning", text = "Provide a folder path or upload at least one FASTA file."))
+        return()
+      }
+
+      shiny::withProgress(message = sprintf("Importing %d FASTA file(s)...", length(file_paths)), {
+        n_imported <- 0L
+        n_skipped <- 0L
+        existing_ids <- tryCatch(DBI::dbGetQuery(pool, "SELECT phage_id FROM phages")$phage_id, error = function(e) character(0))
+
+        for (i in seq_along(file_paths)) {
+          bundles <- tryCatch(parse_fasta_file(file_paths[i], display_name = disp_names[i]), error = function(e) list())
+          for (b in bundles) {
+            pid <- b$phage$phage_id[1]
+            if (pid %in% existing_ids) {
+              n_skipped <- n_skipped + 1L
+            } else {
+              db_insert_phage_transaction(pool, phage_df = b$phage, gc_tracks_df = b$gc_tracks)
+              existing_ids <- c(existing_ids, pid)
+              n_imported <- n_imported + 1L
+            }
+          }
+        }
+
+        status_msg(list(
+          type = if (n_imported > 0L) "success" else "warning",
+          text = sprintf("FASTA batch import complete: %d genome(s) imported, %d skipped (already in DB).", n_imported, n_skipped)
+        ))
+        if (n_imported > 0L) refresh_trigger(refresh_trigger() + 1)
       })
     })
 
@@ -779,6 +1000,18 @@ mod_ingest_server <- function(id, pool) {
           status_msg(list(type = "danger", text = paste0("GeneMarkS import failed: ", e$message)))
         })
       })
+    })
+
+    output$staged_fasta_info <- shiny::renderUI({
+      lbl <- staged_fasta_label()
+      spath <- staged_fasta_path()
+      if (is.null(lbl) || is.null(spath) || !file.exists(spath)) return(NULL)
+      shiny::div(
+        class = "small text-info mt-n2 mb-2",
+        shiny::icon("file-code"),
+        " ",
+        lbl
+      )
     })
 
     output$config_save_status <- shiny::renderUI({

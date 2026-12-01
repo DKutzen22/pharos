@@ -31,7 +31,7 @@ resolve_prediction_caller <- function(caller, lines = character(0), sources = ch
     return(c_clean)
   }
 
-  probe <- paste(c(head(lines, 40L), unique(sources)), collapse = "\n")
+  probe <- paste(c(utils::head(lines, 40L), unique(sources)), collapse = "\n")
   if (grepl("genemark\\.hmm-?2|genemarks-?2|gms2", probe, ignore.case = TRUE)) {
     return("genemarks2")
   }

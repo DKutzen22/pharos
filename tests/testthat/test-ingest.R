@@ -340,3 +340,27 @@ testthat::test_that("resolve_feature_structure resolves versioned phage_id again
   testthat::expect_equal(res$format, "pdb")
   testthat::expect_true(grepl("ATOM", res$data))
 })
+
+testthat::test_that("assign_primary_annotations applies hierarchical priority on import", {
+  df <- data.frame(
+    locus_tag = c("L1", "L1", "L1", "L2", "L2", "L3", "L3"),
+    tool_source = c("pharokka", "phold", "phynteny", "pharokka", "phold", "phynteny", "phold"),
+    product = c(
+      "hypothetical protein", "major capsid protein", "tail protein",
+      "terminase large subunit", "portal protein",
+      "integrase", "hypothetical protein"
+    ),
+    evalue = c(NA_real_, 1e-8, NA_real_, NA_real_, 1e-12, NA_real_, 1e-2),
+    is_primary = c(1L, 0L, 0L, 1L, 0L, 0L, 0L),
+    stringsAsFactors = FALSE
+  )
+
+  res <- assign_primary_annotations(df)
+
+  # L1: Pharokka is hypothetical & Phold has evalue < 1e-4 -> Phold wins
+  testthat::expect_equal(res$is_primary[res$locus_tag == "L1"], c(0L, 1L, 0L))
+  # L2: Pharokka is non-hypothetical -> Pharokka wins over Phold
+  testthat::expect_equal(res$is_primary[res$locus_tag == "L2"], c(1L, 0L))
+  # L3: Pharokka absent, Phold is hypothetical -> Phynteny wins
+  testthat::expect_equal(res$is_primary[res$locus_tag == "L3"], c(1L, 0L))
+})

@@ -74,11 +74,28 @@ parse_genbank_record <- function(gbk_path, source_type = c("genbank", "ncbi_entr
     round(sum(chars %in% c("G", "C")) / length(chars), 4)
   } else 0.50
 
+  # Infer host from /host or /lab_host qualifier, or fall back to organism prefix (e.g. "Escherichia phage T4")
+  host_val <- NA_character_
+  host_lines <- grep('^\\s+/(?:lab_)?host="', lines, value = TRUE)
+  if (length(host_lines) > 0) {
+    h_match <- regmatches(host_lines[1], regexec('/(?:lab_)?host="([^"]+)"', host_lines[1]))
+    if (length(h_match[[1]]) >= 2 && nzchar(trimws(h_match[[1]][2]))) {
+      host_val <- trimws(h_match[[1]][2])
+    }
+  }
+  if (is.na(host_val) && !is.na(organism) && nzchar(organism)) {
+    org_match <- regmatches(organism, regexec("^([A-Z][a-z]+(?:\\s+[a-z]+)?)\\s+(?:bacterio)?phage\\b", organism))
+    if (length(org_match[[1]]) >= 2 && nzchar(trimws(org_match[[1]][2]))) {
+      host_val <- trimws(org_match[[1]][2])
+    }
+  }
+
   phage_df <- data.frame(
     phage_id = phage_id,
     run_id = NA_character_,
     accession = accession,
     organism = organism,
+    host = host_val,
     length_bp = length_bp,
     gc_content = gc_content,
     topology = topology,
@@ -329,4 +346,79 @@ split_circular_feature <- function(locus_tag, start_pos, genome_length, overlap_
   )
 
   rbind(seg1, seg2)
+}
+
+#' Parse a FASTA File into Phage Metadata and GC Track Bundles
+#'
+#' @param fasta_path Path to a FASTA file (\code{.fasta}, \code{.fa}, \code{.fna}).
+#' @param display_name Optional original filename to use when deriving fallback IDs.
+#' @return A list of parsed phage bundles (one per FASTA record), each containing
+#'   \code{phage} and \code{gc_tracks}.
+#' @export
+parse_fasta_file <- function(fasta_path, display_name = NULL) {
+  stopifnot(file.exists(fasta_path))
+  lines <- readLines(fasta_path, warn = FALSE)
+  lines <- trimws(lines)
+  lines <- lines[nzchar(lines)]
+  if (length(lines) == 0) {
+    stop("FASTA file is empty: ", fasta_path)
+  }
+
+  hdr_idx <- grep("^>", lines)
+  if (length(hdr_idx) == 0) {
+    stop("Invalid FASTA file (no '>' header lines): ", fasta_path)
+  }
+
+  stem <- if (!is.null(display_name) && nzchar(trimws(display_name))) {
+    sub("\\.(fasta|fa|fna|fas)$", "", basename(display_name), ignore.case = TRUE)
+  } else {
+    sub("\\.(fasta|fa|fna|fas)$", "", basename(fasta_path), ignore.case = TRUE)
+  }
+  abs_path <- normalizePath(fasta_path, mustWork = FALSE)
+
+  bundles <- list()
+  for (i in seq_along(hdr_idx)) {
+    start_i <- hdr_idx[i]
+    end_i <- if (i < length(hdr_idx)) hdr_idx[i + 1] - 1L else length(lines)
+    if (end_i <= start_i) next
+
+    hdr <- sub("^>\\s*", "", lines[start_i])
+    toks <- strsplit(hdr, "\\s+")[[1]]
+    rec_id <- if (length(toks) > 0 && nzchar(toks[1])) toks[1] else if (length(hdr_idx) == 1L) stem else paste0(stem, "_", i)
+    rec_id <- gsub("[^A-Za-z0-9._-]", "_", rec_id)
+    org_desc <- if (nzchar(hdr)) hdr else paste("Phage isolate", rec_id)
+
+    nt_seq <- toupper(gsub("[^A-Za-z]", "", paste(lines[(start_i + 1L):end_i], collapse = "")))
+    if (!nzchar(nt_seq)) next
+
+    chars <- strsplit(nt_seq, "")[[1]]
+    len_bp <- as.integer(length(chars))
+    gc_val <- round(sum(chars %in% c("G", "C")) / len_bp, 4)
+
+    phage_df <- data.frame(
+      phage_id = rec_id,
+      run_id = NA_character_,
+      accession = NA_character_,
+      organism = org_desc,
+      host = NA_character_,
+      length_bp = len_bp,
+      gc_content = gc_val,
+      topology = "unknown",
+      source_type = "genbank",
+      source_file = abs_path,
+      stringsAsFactors = FALSE
+    )
+
+    gc_df <- tryCatch(
+      calc_gc_sliding_window(nt_seq, phage_id = rec_id, window_size = min(1000L, max(100L, as.integer(len_bp / 10L))), step = min(200L, max(50L, as.integer(len_bp / 50L)))),
+      error = function(e) data.frame()
+    )
+
+    bundles[[length(bundles) + 1L]] <- list(
+      phage = phage_df,
+      gc_tracks = gc_df
+    )
+  }
+
+  bundles
 }

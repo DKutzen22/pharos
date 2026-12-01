@@ -793,6 +793,9 @@ ingest_phantom_dir <- function(run_dir) {
   phages_res <- if (length(all_phages) > 0) do.call(rbind, all_phages) else data.frame()
   features_res <- if (length(all_features) > 0) do.call(rbind, all_features) else data.frame()
   annotations_res <- if (length(all_annotations) > 0) do.call(rbind, all_annotations) else data.frame()
+  if (nrow(annotations_res) > 0) {
+    annotations_res <- assign_primary_annotations(annotations_res)
+  }
   safety_res <- if (length(all_safety) > 0) do.call(rbind, all_safety) else data.frame()
   gc_res <- if (length(all_gc) > 0) do.call(rbind, all_gc) else data.frame()
   predictions_res <- if (length(all_gene_predictions) > 0) do.call(rbind, all_gene_predictions) else data.frame()
@@ -806,4 +809,73 @@ ingest_phantom_dir <- function(run_dir) {
     gc_tracks = gc_res,
     gene_predictions = predictions_res
   )
+}
+
+#' Assign Primary Annotation Flag Across Multi-Tool PHANTOM Calls
+#'
+#' @description
+#' Applies hierarchical evidence prioritization per \code{locus_tag} so that
+#' exactly one row receives \code{is_primary = 1L}, matching
+#' \code{select_hierarchical_annotation()}:
+#' 1. \code{curated} (if present)
+#' 2. \code{phold} when \code{pharokka} is hypothetical/missing and Phold is
+#'    non-hypothetical with \code{evalue < 1e-4}
+#' 3. \code{pharokka}
+#' 4. \code{phynteny}
+#' 5. \code{phold} fallback (or first row)
+#'
+#' @param annotations_df Data frame of parsed annotations with \code{locus_tag}
+#'   and \code{tool_source}.
+#' @return \code{annotations_df} with updated \code{is_primary} integer flags.
+assign_primary_annotations <- function(annotations_df) {
+  if (is.null(annotations_df) || nrow(annotations_df) == 0) {
+    return(annotations_df)
+  }
+
+  annotations_df$is_primary <- 0L
+  hypo_re <- "hypothetical|unknown|uncharacterized"
+
+  idx_by_locus <- split(seq_len(nrow(annotations_df)), annotations_df$locus_tag)
+  for (idxs in idx_by_locus) {
+    sub <- annotations_df[idxs, , drop = FALSE]
+    tools <- sub$tool_source
+
+    pick_first <- function(mask) {
+      hits <- which(mask)
+      if (length(hits) > 0) idxs[hits[1]] else NULL
+    }
+
+    chosen <- pick_first(tools == "curated")
+
+    if (is.null(chosen)) {
+      pk_idx <- which(tools == "pharokka")
+      ph_idx <- which(tools == "phold")
+      py_idx <- which(tools == "phynteny")
+
+      pk_hypo <- length(pk_idx) == 0 ||
+        is.na(sub$product[pk_idx[1]]) ||
+        !nzchar(sub$product[pk_idx[1]]) ||
+        grepl(hypo_re, sub$product[pk_idx[1]], ignore.case = TRUE)
+
+      if (pk_hypo && length(ph_idx) > 0) {
+        ph_i <- ph_idx[1]
+        ph_eval <- sub$evalue[ph_i]
+        ph_prod <- sub$product[ph_i]
+        if (!is.na(ph_eval) && ph_eval < 1e-4 &&
+            !is.na(ph_prod) && nzchar(ph_prod) &&
+            !grepl(hypo_re, ph_prod, ignore.case = TRUE)) {
+          chosen <- idxs[ph_i]
+        }
+      }
+
+      if (is.null(chosen) && length(pk_idx) > 0) chosen <- idxs[pk_idx[1]]
+      if (is.null(chosen) && length(py_idx) > 0) chosen <- idxs[py_idx[1]]
+      if (is.null(chosen) && length(ph_idx) > 0) chosen <- idxs[ph_idx[1]]
+      if (is.null(chosen)) chosen <- idxs[1]
+    }
+
+    annotations_df$is_primary[chosen] <- 1L
+  }
+
+  annotations_df
 }

@@ -111,7 +111,7 @@ start_phantom_job <- function(isolate_id,
     executable <- cli_path
   }
 
-  # 6. Spawn with full process tree tracking
+  # 6. Spawn detached process so closing browser/UI does not abort long runs
   proc <- tryCatch({
     processx::process$new(
       command = executable,
@@ -119,7 +119,8 @@ start_phantom_job <- function(isolate_id,
       wd = phantom_root,
       stdout = log_file,
       stderr = "2>&1",
-      cleanup_tree = TRUE # Guarantees cancellation of child processes
+      cleanup = FALSE,
+      cleanup_tree = FALSE
     )
   }, error = function(e) {
     list(
@@ -129,9 +130,19 @@ start_phantom_job <- function(isolate_id,
     )
   })
 
-  list(
-    job_id = paste0("job_", clean_id, "_", format(Sys.time(), "%Y%m%d_%H%M%S")),
+  pid_val <- if (inherits(proc, "process")) {
+    tryCatch(as.integer(proc$get_pid()), error = function(e) NA_integer_)
+  } else {
+    NA_integer_
+  }
+
+  job_id_val <- paste0("job_", clean_id, "_", format(Sys.time(), "%Y%m%d_%H%M%S"))
+  job_meta_file <- file.path(run_dir, "pharos_job.json")
+
+  job_handle <- list(
+    job_id = job_id_val,
     isolate_id = clean_id,
+    pid = pid_val,
     process = proc,
     run_dir = run_dir,
     output_dir = run_dir,
@@ -139,13 +150,165 @@ start_phantom_job <- function(isolate_id,
     log_file = log_file,
     events_file = file.path(run_dir, "events.jsonl"),
     manifest_file = file.path(run_dir, "pharos_manifest.json"),
+    job_meta_file = job_meta_file,
     phantom_root = phantom_root,
     program = program,
-    started_at = Sys.time(),
+    started_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
     status = "running",
+    ingested = FALSE,
     progress = 0.0,
     current_stage = "Initializing"
   )
+
+  persist_phantom_job_meta(job_handle)
+  job_handle
+}
+
+#' Persist PHANTOM Job Metadata to Disk
+#'
+#' @param job_handle Job handle list.
+#' @return Invisible \code{TRUE} on success.
+persist_phantom_job_meta <- function(job_handle) {
+  if (is.null(job_handle) || is.null(job_handle$run_dir) || !dir.exists(job_handle$run_dir)) {
+    return(invisible(FALSE))
+  }
+  meta_path <- if (!is.null(job_handle$job_meta_file)) job_handle$job_meta_file else file.path(job_handle$run_dir, "pharos_job.json")
+  meta <- list(
+    job_id = job_handle$job_id,
+    isolate_id = job_handle$isolate_id,
+    pid = if (!is.null(job_handle$pid) && !is.na(job_handle$pid)) as.integer(job_handle$pid) else NULL,
+    run_dir = job_handle$run_dir,
+    output_dir = job_handle$output_dir,
+    staged_fasta = job_handle$staged_fasta,
+    log_file = job_handle$log_file,
+    events_file = job_handle$events_file,
+    manifest_file = job_handle$manifest_file,
+    phantom_root = job_handle$phantom_root,
+    program = job_handle$program,
+    started_at = as.character(job_handle$started_at),
+    status = job_handle$status,
+    ingested = isTRUE(job_handle$ingested)
+  )
+  tryCatch({
+    jsonlite::write_json(meta, meta_path, auto_unbox = TRUE, pretty = TRUE)
+    invisible(TRUE)
+  }, error = function(e) invisible(FALSE))
+}
+
+#' Check Whether a Detached OS Process ID Is Alive
+#'
+#' @param pid Integer process ID.
+#' @return Logical scalar.
+#' @export
+is_pid_alive <- function(pid) {
+  if (is.null(pid) || length(pid) == 0 || is.na(pid)) return(FALSE)
+  pid_int <- suppressWarnings(as.integer(pid[1]))
+  if (is.na(pid_int) || pid_int <= 0L) return(FALSE)
+
+  if (requireNamespace("ps", quietly = TRUE)) {
+    alive <- tryCatch({
+      p <- ps::ps_handle(pid_int)
+      ps::ps_is_running(p)
+    }, error = function(e) FALSE)
+    return(isTRUE(alive))
+  }
+
+  if (.Platform$OS.type == "unix") {
+    if (dir.exists(paste0("/proc/", pid_int))) return(TRUE)
+    rc <- tryCatch(suppressWarnings(system2("kill", c("-0", as.character(pid_int)), stdout = FALSE, stderr = FALSE)), error = function(e) 1L)
+    return(identical(as.integer(rc), 0L))
+  }
+  FALSE
+}
+
+#' Mark a Persisted PHANTOM Job as Ingested
+#'
+#' @param job_handle Job handle list.
+#' @return Updated job handle.
+#' @export
+mark_phantom_job_ingested <- function(job_handle) {
+  if (is.null(job_handle)) return(NULL)
+  job_handle$ingested <- TRUE
+  persist_phantom_job_meta(job_handle)
+  job_handle
+}
+
+#' Cancel a Running PHANTOM Job
+#'
+#' @param job_handle Job handle list.
+#' @return Updated job handle with \code{status = "failed"}.
+#' @export
+cancel_phantom_job <- function(job_handle) {
+  if (is.null(job_handle)) return(NULL)
+  proc <- job_handle$process
+  if (inherits(proc, "process")) {
+    tryCatch(proc$kill_tree(), error = function(e) NULL)
+  } else if (!is.null(job_handle$pid) && !is.na(job_handle$pid)) {
+    if (.Platform$OS.type == "unix") {
+      tryCatch(system2("kill", c("-TERM", as.character(as.integer(job_handle$pid))), stdout = FALSE, stderr = FALSE), error = function(e) NULL)
+    } else {
+      tryCatch(tools::pskill(as.integer(job_handle$pid)), error = function(e) NULL)
+    }
+  }
+  job_handle$status <- "failed"
+  job_handle$current_stage <- "Cancelled by user"
+  persist_phantom_job_meta(job_handle)
+  job_handle
+}
+
+#' Discover Un-Ingested PHANTOM Jobs on Disk
+#'
+#' @param phantom_root Optional PHANTOM repository root path.
+#' @return List of job handles with \code{ingested == FALSE}, newest first.
+#' @export
+discover_pending_phantom_jobs <- function(phantom_root = NULL) {
+  if (is.null(phantom_root) || !nzchar(phantom_root)) {
+    cands <- c(file.path(getwd(), "phantom"), file.path(dirname(getwd()), "phantom"), "/home/dkutzen/projects/phage/phantom")
+    for (c_dir in cands) {
+      if (dir.exists(c_dir) && (file.exists(file.path(c_dir, "workflow", "Snakefile")) || dir.exists(file.path(c_dir, "phantom")))) {
+        phantom_root <- normalizePath(c_dir, mustWork = FALSE)
+        break
+      }
+    }
+  }
+  if (is.null(phantom_root) || !dir.exists(phantom_root)) return(list())
+
+  out_root <- file.path(phantom_root, "Output")
+  if (!dir.exists(out_root)) return(list())
+
+  meta_files <- list.files(out_root, pattern = "^pharos_job\\.json$", full.names = TRUE, recursive = TRUE)
+  if (length(meta_files) == 0) return(list())
+
+  jobs <- lapply(meta_files, function(mf) {
+    m <- tryCatch(jsonlite::fromJSON(mf), error = function(e) NULL)
+    if (is.null(m) || isTRUE(m$ingested)) return(NULL)
+    list(
+      job_id = m$job_id,
+      isolate_id = m$isolate_id,
+      pid = if (!is.null(m$pid)) as.integer(m$pid) else NA_integer_,
+      process = NULL,
+      run_dir = m$run_dir,
+      output_dir = if (!is.null(m$output_dir)) m$output_dir else m$run_dir,
+      staged_fasta = m$staged_fasta,
+      log_file = m$log_file,
+      events_file = m$events_file,
+      manifest_file = m$manifest_file,
+      job_meta_file = mf,
+      phantom_root = m$phantom_root,
+      program = m$program,
+      started_at = m$started_at,
+      status = if (!is.null(m$status)) m$status else "running",
+      ingested = FALSE,
+      progress = 0.0,
+      current_stage = "Re-attached"
+    )
+  })
+  jobs <- Filter(Negate(is.null), jobs)
+  if (length(jobs) > 1) {
+    ord <- order(vapply(jobs, function(j) as.character(j$started_at), character(1)), decreasing = TRUE)
+    jobs <- jobs[ord]
+  }
+  jobs
 }
 
 #' Poll Status of an Active PHANTOM Job
@@ -162,11 +325,6 @@ poll_phantom_job <- function(job_handle) {
   }
 
   proc <- job_handle$process
-  if (is.null(proc)) {
-    job_handle$status <- "failed"
-    return(job_handle)
-  }
-
   is_alive <- FALSE
   exit_status <- NULL
 
@@ -176,6 +334,22 @@ poll_phantom_job <- function(job_handle) {
   } else if (is.list(proc) && !is.null(proc$is_alive)) {
     is_alive <- proc$is_alive()
     if (!is_alive) exit_status <- proc$get_exit_status()
+  } else if (!is.null(job_handle$pid) && !is.na(job_handle$pid)) {
+    # Re-attached detached job without processx handle
+    is_alive <- is_pid_alive(job_handle$pid)
+    if (!is_alive) {
+      manifest_f <- if (!is.null(job_handle$manifest_file)) job_handle$manifest_file else file.path(job_handle$run_dir, "pharos_manifest.json")
+      if (file.exists(manifest_f)) {
+        exit_status <- 0L
+      } else {
+        # Check if pharokka/phold outputs exist as completion signal
+        pharokka_tsv <- list.files(job_handle$run_dir, pattern = "pharokka.*\\.tsv$", recursive = TRUE)
+        exit_status <- if (length(pharokka_tsv) > 0) 0L else 1L
+      }
+    }
+  } else {
+    job_handle$status <- "failed"
+    return(job_handle)
   }
 
   # Read structured events if file exists
@@ -211,6 +385,9 @@ poll_phantom_job <- function(job_handle) {
   job_handle$progress <- latest_progress
   job_handle$current_stage <- current_rule
   job_handle$exit_status <- exit_status
+  if (status != "running") {
+    persist_phantom_job_meta(job_handle)
+  }
   job_handle
 }
 
@@ -228,7 +405,7 @@ read_job_log_tail <- function(job_handle, n_lines = 50) {
   if (length(lines) == 0) return(character(0))
 
   tail_len <- min(length(lines), n_lines)
-  tail(lines, tail_len)
+  utils::tail(lines, tail_len)
 }
 
 #' Detect Active Milestone from Job Logs
