@@ -1,7 +1,7 @@
 # Pharos <img src="inst/app/www/logo.png" align="right" height="200" alt="Pharos Logo" onerror="this.style.display='none'"/>
 
 <!-- badges: start -->
-[![R-CMD-check](https://github.com/DKutzen22/pharos/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/DKutzen22/pharos/actions/workflows/R-CMD-check.yaml)
+[![check-shiny-app](https://github.com/DKutzen22/pharos/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/DKutzen22/pharos/actions/workflows/R-CMD-check.yaml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 <!-- badges: end -->
 
