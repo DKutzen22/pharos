@@ -410,7 +410,7 @@ parse_fasta_file <- function(fasta_path, display_name = NULL) {
     )
 
     gc_df <- tryCatch(
-      calc_gc_sliding_window(nt_seq, phage_id = rec_id, window_size = min(1000L, max(100L, as.integer(len_bp / 10L))), step = min(200L, max(50L, as.integer(len_bp / 50L)))),
+      calc_gc_sliding_window(phage_id = rec_id, nt_seq = nt_seq, window_size = min(1000L, max(100L, as.integer(len_bp / 10L))), step_size = min(200L, max(50L, as.integer(len_bp / 50L)))),
       error = function(e) data.frame()
     )
 

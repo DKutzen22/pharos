@@ -65,4 +65,4 @@ testthat::test_local()
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE.md](LICENSE.md).
