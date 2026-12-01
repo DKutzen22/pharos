@@ -16,7 +16,14 @@ get_db_pool <- function(db_path = NULL) {
   if (is.null(db_path) || db_path == "") {
     db_path <- Sys.getenv("PHAROS_DB_PATH", unset = "")
     if (db_path == "") {
-      db_dir <- here::here("inst", "extdata")
+      pkg_root <- tryCatch(here::here(), error = function(e) ".")
+      is_dev_checkout <- file.exists(file.path(pkg_root, "DESCRIPTION")) &&
+                         file.exists(file.path(pkg_root, "inst", "app", "ui.R"))
+      db_dir <- if (is_dev_checkout) {
+        file.path(pkg_root, "inst", "extdata")
+      } else {
+        tools::R_user_dir("pharos", which = "data")
+      }
       if (!dir.exists(db_dir)) dir.create(db_dir, recursive = TRUE)
       db_path <- file.path(db_dir, "pharos.sqlite")
     }
@@ -124,7 +131,9 @@ init_pharos_db <- function(pool, schema_path = NULL) {
   # Run migrations for CHECK constraints and new tables
   migrate_annotations_tool_source(pool)
   migrate_phages_topology(pool)
+  migrate_phages_host(pool)
   migrate_gene_predictions_table(pool)
+  migrate_annotation_history_table(pool)
 
   invisible(TRUE)
 }
@@ -382,6 +391,95 @@ migrate_gene_predictions_table <- function(pool) {
       stop("Failed to migrate gene_predictions table: ", conditionMessage(e))
     })
 
+    invisible(TRUE)
+  }
+
+  if (inherits(pool, "Pool")) {
+    con <- pool::poolCheckout(pool)
+    on.exit(pool::poolReturn(con), add = TRUE)
+    exec_migration(con)
+  } else {
+    exec_migration(pool)
+  }
+
+  invisible(TRUE)
+}
+
+#' Migrate database to include annotation_history table
+#'
+#' @description
+#' Checks whether the \code{annotation_history} table exists in the SQLite
+#' database and creates it along with its indexes if missing.
+#'
+#' @param pool A database pool or DBI connection.
+#' @return Invisible TRUE if migration was performed or already up-to-date.
+#' @export
+migrate_annotation_history_table <- function(pool) {
+  exec_migration <- function(con) {
+    if ("annotation_history" %in% DBI::dbListTables(con)) {
+      return(invisible(TRUE))
+    }
+
+    DBI::dbExecute(con, "BEGIN TRANSACTION;")
+    tryCatch({
+      DBI::dbExecute(con, "
+        CREATE TABLE IF NOT EXISTS annotation_history (
+            history_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            feature_id          INTEGER NOT NULL,
+            phage_id            TEXT NOT NULL,
+            locus_tag           TEXT NOT NULL,
+            action_type         TEXT NOT NULL CHECK(action_type IN ('initial', 'curated', 'alt_start', 'phantom_merge', 'custom_gene', 'rewind')),
+            tool_source         TEXT NOT NULL,
+            product             TEXT NOT NULL,
+            phrog_id            TEXT,
+            phrog_category      TEXT,
+            evalue              REAL,
+            bitscore            REAL,
+            start_pos           INTEGER,
+            end_pos             INTEGER,
+            strand              INTEGER,
+            notes               TEXT,
+            created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (feature_id) REFERENCES features(feature_id) ON DELETE CASCADE
+        );
+      ")
+      DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_annot_history_feature ON annotation_history(feature_id, history_id DESC);")
+      DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_annot_history_phage ON annotation_history(phage_id, locus_tag);")
+      DBI::dbExecute(con, "COMMIT;")
+    }, error = function(e) {
+      tryCatch(DBI::dbExecute(con, "ROLLBACK;"), error = function(e2) NULL)
+      stop("Failed to migrate annotation_history table: ", conditionMessage(e))
+    })
+
+    invisible(TRUE)
+  }
+
+  if (inherits(pool, "Pool")) {
+    con <- pool::poolCheckout(pool)
+    on.exit(pool::poolReturn(con), add = TRUE)
+    exec_migration(con)
+  } else {
+    exec_migration(pool)
+  }
+
+  invisible(TRUE)
+}
+
+#' Migrate phages table to include host column
+#'
+#' @param pool A database pool or DBI connection.
+#' @return Invisible TRUE if migration was performed or already up-to-date.
+#' @export
+migrate_phages_host <- function(pool) {
+  exec_migration <- function(con) {
+    if (!("phages" %in% DBI::dbListTables(con))) {
+      return(invisible(TRUE))
+    }
+    cols <- DBI::dbListFields(con, "phages")
+    if ("host" %in% cols) {
+      return(invisible(TRUE))
+    }
+    DBI::dbExecute(con, "ALTER TABLE phages ADD COLUMN host TEXT;")
     invisible(TRUE)
   }
 
