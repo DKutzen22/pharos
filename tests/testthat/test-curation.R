@@ -270,7 +270,7 @@ testthat::test_that("annotation history records curations and supports rewind", 
     accession = "HIST01",
     organism = "Test phage",
     length_bp = 1000L,
-    gc_content = 50.0,
+    gc_content = 0.50,
     topology = "linear",
     source_type = "genbank",
     stringsAsFactors = FALSE
@@ -323,7 +323,7 @@ testthat::test_that("db_merge_phantom_phage preserves curated calls and appends 
     accession = "MRG01",
     organism = "Test phage",
     length_bp = 1000L,
-    gc_content = 50.0,
+    gc_content = 0.50,
     topology = "unknown",
     source_type = "genbank",
     stringsAsFactors = FALSE
@@ -354,7 +354,7 @@ testthat::test_that("db_merge_phantom_phage preserves curated calls and appends 
     phantom_run = data.frame(run_name = "run_merge", stringsAsFactors = FALSE),
     phages = data.frame(
       phage_id = "merge_phage", accession = "MRG01", organism = "Test phage",
-      length_bp = 1000L, gc_content = 50.0, topology = "circular",
+      length_bp = 1000L, gc_content = 0.50, topology = "circular",
       source_type = "phantom", checkv_quality = "Complete",
       checkv_completeness = 100.0, kmer_freq = 1.0, notes = "CheckV",
       stringsAsFactors = FALSE
@@ -391,12 +391,12 @@ testthat::test_that("update_phage_metadata blocks NCBI phages and updates non-NC
 
   ncbi_df <- data.frame(
     phage_id = "ncbi_p", accession = "NC_001", organism = "NCBI",
-    length_bp = 500L, gc_content = 50.0, topology = "linear",
+    length_bp = 500L, gc_content = 0.50, topology = "linear",
     source_type = "ncbi", stringsAsFactors = FALSE
   )
   gbk_df <- data.frame(
     phage_id = "gbk_p", accession = "GBK01", organism = "Local",
-    length_bp = 500L, gc_content = 50.0, topology = "unknown",
+    length_bp = 500L, gc_content = 0.50, topology = "unknown",
     source_type = "genbank", stringsAsFactors = FALSE
   )
   db_insert_phage_transaction(pool, ncbi_df)
@@ -423,7 +423,7 @@ testthat::test_that("insert_custom_gene validates input, translates nt_seq, and 
 
   db_insert_phage_transaction(pool, data.frame(
     phage_id = "cust_p", accession = "CUST01", organism = "Custom",
-    length_bp = 1000L, gc_content = 50.0, topology = "linear",
+    length_bp = 1000L, gc_content = 0.50, topology = "linear",
     source_type = "genbank", stringsAsFactors = FALSE
   ))
 
@@ -450,7 +450,7 @@ testthat::test_that("db_delete_phage removes phage and cascades child records", 
 
   db_insert_phage_transaction(pool, data.frame(
     phage_id = "del_p", accession = "DEL01", organism = "Delete Me",
-    length_bp = 1000L, gc_content = 50.0, topology = "linear",
+    length_bp = 1000L, gc_content = 0.50, topology = "linear",
     source_type = "genbank", stringsAsFactors = FALSE
   ))
   insert_custom_gene(pool, "del_p", "DEL_CDS_1", 0L, 9L, 1L, "test protein", nt_seq = "ATGGCCTAA")

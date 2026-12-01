@@ -39,16 +39,24 @@ testthat::test_that("cache_structure_content writes file and resolve_feature_str
 
 testthat::test_that("PHAROS_FOLD_CMD hook runs local predictor and caches result", {
   tmp_cache <- tempfile("fold_cache_")
-  mock_script <- tempfile("mock_fold_", fileext = ".sh")
+  is_win <- identical(.Platform$OS.type, "windows")
+  mock_script <- tempfile("mock_fold_", fileext = if (is_win) ".bat" else ".sh")
   on.exit(unlink(c(tmp_cache, mock_script), recursive = TRUE), add = TRUE)
 
-  writeLines(c(
-    "#!/usr/bin/env bash",
-    "cat <<'EOF' > \"$2\"",
-    "ATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00 85.00           C",
-    "EOF"
-  ), mock_script)
-  Sys.chmod(mock_script, mode = "0755")
+  if (is_win) {
+    writeLines(c(
+      "@echo off",
+      "echo ATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00 85.00           C> \"%~2\""
+    ), mock_script)
+  } else {
+    writeLines(c(
+      "#!/usr/bin/env bash",
+      "cat <<'EOF' > \"$2\"",
+      "ATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00 85.00           C",
+      "EOF"
+    ), mock_script)
+    Sys.chmod(mock_script, mode = "0755")
+  }
 
   old_cmd <- Sys.getenv("PHAROS_FOLD_CMD", unset = NA_character_)
   on.exit({

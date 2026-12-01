@@ -305,16 +305,16 @@ resolve_feature_structure <- function(locus_tag,
   aa_len <- if (!is.null(clean_aa)) nchar(clean_aa) else 0L
   has_aa_for_fold <- !is.null(clean_aa) && aa_len >= 20L && aa_len <= 400L
 
-  esmfold_skipped_reason <- if (preferred_source == "pdb") {
-    "ESMFold skipped because preferred_source is 'pdb'."
-  } else if (!isTRUE(allow_remote)) {
-    "ESMFold skipped because allow_remote is FALSE."
-  } else if (is.null(clean_aa) || aa_len == 0L) {
+  esmfold_skipped_reason <- if (is.null(clean_aa) || aa_len == 0L) {
     "No amino acid sequence available for ESMFold."
   } else if (aa_len < 20L) {
     sprintf("Sequence length (%d aa) is below the 20 aa ESMFold minimum.", aa_len)
   } else if (aa_len > 400L) {
     sprintf("Sequence length (%d aa) exceeds the 400 aa ESMFold API limit.", aa_len)
+  } else if (preferred_source == "pdb") {
+    "ESMFold skipped because preferred_source is 'pdb'."
+  } else if (!isTRUE(allow_remote)) {
+    "ESMFold skipped because allow_remote is FALSE."
   } else {
     NULL
   }
