@@ -72,6 +72,178 @@ build_rcsb_seq_query <- function(aa_seq, evalue_cutoff = 0.1, identity_cutoff = 
   )
 }
 
+#' Extract Structural Hit Identifier from Phold Annotations
+#'
+#' Parses Phold structural hit identifiers or annotation notes to extract
+#' PDB IDs, AlphaFold/UniProt accessions, or BFVD/Foldseek identifiers.
+#'
+#' @param phold_hit_id Character or NULL. Phold structural hit identifier.
+#' @param annotation_notes Character or NULL. Free-text annotation notes.
+#' @return A list with \code{id}, \code{type} (\code{"pdb"}, \code{"alphafold"},
+#'   \code{"bfvd"}, or \code{"foldseek"}), and \code{raw}, or \code{NULL} if
+#'   no recognizable structural identifier is found.
+#' @export
+extract_phold_structure_id <- function(phold_hit_id = NULL, annotation_notes = NULL) {
+  pdb_re <- "^[0-9][A-Za-z0-9]{3}$"
+  uniprot_re <- "^[OPQ][0-9][A-Z0-9]{3}[0-9]$|^[A-NR-Z][0-9]([A-Z][A-Z0-9]{2}[0-9]){1,2}$"
+
+  scan_text <- function(txt) {
+    if (is.null(txt) || length(txt) == 0L) return(NULL)
+    txt <- paste(txt[!is.na(txt)], collapse = " ")
+    if (!nzchar(trimws(txt))) return(NULL)
+
+    tokens <- unlist(strsplit(txt, "[\\s,;:|/()\\[\\]{}=]+", perl = TRUE))
+    tokens <- tokens[nzchar(tokens)]
+
+    for (raw_tok in tokens) {
+      tok <- sub("\\.(cif|mmcif|pdb|ent)(\\.gz)?$", "", raw_tok, ignore.case = TRUE)
+
+      if (grepl("^AF-[A-Z0-9]+-F[0-9]+", tok, ignore.case = TRUE)) {
+        acc <- toupper(sub("^AF-([A-Z0-9]+)-F[0-9]+.*$", "\\1", tok, ignore.case = TRUE))
+        if (grepl(uniprot_re, acc)) {
+          return(list(id = acc, type = "alphafold", raw = raw_tok))
+        }
+      }
+
+      if (grepl("^BFVD[_-]?", tok, ignore.case = TRUE)) {
+        inner <- toupper(sub("^BFVD[_-]?", "", tok, ignore.case = TRUE))
+        if (grepl(uniprot_re, inner)) {
+          return(list(id = inner, type = "bfvd", raw = raw_tok))
+        }
+        if (nzchar(inner)) {
+          return(list(id = tok, type = "bfvd", raw = raw_tok))
+        }
+      }
+
+      tok_upper <- toupper(tok)
+      if (grepl(uniprot_re, tok_upper)) {
+        return(list(id = tok_upper, type = "alphafold", raw = raw_tok))
+      }
+      base_tok <- sub("_.*$", "", tok_upper)
+      if (nzchar(base_tok) && grepl(uniprot_re, base_tok)) {
+        return(list(id = base_tok, type = "alphafold", raw = raw_tok))
+      }
+
+      pdb_cand <- sub("[_-][A-Za-z0-9]+$", "", tok)
+      if (grepl(pdb_re, pdb_cand) && grepl("[A-Za-z]", pdb_cand)) {
+        return(list(id = toupper(pdb_cand), type = "pdb", raw = raw_tok))
+      }
+
+      if (grepl("^MGYP[0-9]{6,}$", tok_upper)) {
+        return(list(id = tok_upper, type = "foldseek", raw = raw_tok))
+      }
+    }
+    NULL
+  }
+
+  hit <- scan_text(phold_hit_id)
+  if (!is.null(hit)) return(hit)
+  scan_text(annotation_notes)
+}
+
+#' Compute Mean pLDDT / B-factor from PDB or mmCIF Content
+#'
+#' Parses per-atom B-factor / pLDDT values from PDB \code{ATOM} records
+#' (columns 61-66) or mmCIF \code{_ma_qa_metric_local.metric_value} /
+#' \code{_atom_site.B_iso_or_equiv} loop columns.
+#'
+#' @param content Character string (or vector of lines) containing PDB or mmCIF data.
+#' @param format Structure format: \code{"pdb"} (default), \code{"cif"}, or \code{"mmcif"}.
+#' @return A \code{numeric(1)} mean pLDDT value, or \code{NA_real_} if unavailable.
+#' @export
+compute_pdb_mean_plddt <- function(content, format = "pdb") {
+  if (is.null(content) || !is.character(content) || length(content) == 0L ||
+      all(is.na(content)) || !nzchar(trimws(paste(content, collapse = "")))) {
+    return(NA_real_)
+  }
+
+  fmt <- if (is.null(format) || !length(format) || is.na(format[1L])) {
+    "pdb"
+  } else {
+    tolower(trimws(as.character(format[1L])))
+  }
+
+  lines <- unlist(strsplit(content, "\r?\n"))
+  if (length(lines) == 0L) return(NA_real_)
+
+  if (fmt %in% c("cif", "mmcif")) {
+    parse_cif_loop_col <- function(target_col) {
+      loop_starts <- which(trimws(lines) == "loop_")
+      n <- length(lines)
+      for (start_i in loop_starts) {
+        cols <- character(0)
+        j <- start_i + 1L
+        while (j <= n) {
+          tr <- trimws(lines[j])
+          if (!nzchar(tr) || startsWith(tr, "#")) {
+            j <- j + 1L
+            next
+          }
+          if (startsWith(tr, "_")) {
+            cols <- c(cols, strsplit(tr, "\\s+")[[1L]][1L])
+            j <- j + 1L
+          } else {
+            break
+          }
+        }
+        col_pos <- match(target_col, cols)
+        if (is.na(col_pos) || length(cols) == 0L) next
+
+        row_start <- j
+        while (j <= n) {
+          tr <- trimws(lines[j])
+          if (nzchar(tr) && (startsWith(tr, "#") || tr == "loop_" || startsWith(tr, "data_") || startsWith(tr, "_"))) {
+            break
+          }
+          j <- j + 1L
+        }
+        if (j <= row_start) next
+
+        data_lines <- trimws(lines[row_start:(j - 1L)])
+        data_lines <- data_lines[nzchar(data_lines)]
+        if (length(data_lines) == 0L) next
+
+        if (!any(grepl("['\"]", data_lines))) {
+          split_rows <- strsplit(data_lines, "\\s+")
+          raw_vals <- vapply(split_rows, function(x) {
+            if (length(x) >= col_pos) x[col_pos] else NA_character_
+          }, character(1L))
+        } else {
+          raw_vals <- vapply(data_lines, function(row) {
+            toks <- tryCatch(
+              scan(text = row, what = character(), quote = "\"'", quiet = TRUE),
+              error = function(e) strsplit(row, "\\s+")[[1L]]
+            )
+            if (length(toks) >= col_pos) toks[col_pos] else NA_character_
+          }, character(1L))
+        }
+
+        vals <- suppressWarnings(as.numeric(raw_vals))
+        vals <- vals[!is.na(vals) & is.finite(vals)]
+        if (length(vals) > 0L) return(vals)
+      }
+      numeric(0)
+    }
+
+    vals <- parse_cif_loop_col("_ma_qa_metric_local.metric_value")
+    if (length(vals) == 0L) {
+      vals <- parse_cif_loop_col("_atom_site.B_iso_or_equiv")
+    }
+    if (length(vals) == 0L) return(NA_real_)
+    return(mean(vals))
+  }
+
+  atom_lines <- lines[startsWith(lines, "ATOM  ") | grepl("^ATOM\\s", lines)]
+  atom_lines <- atom_lines[nchar(atom_lines) >= 61L]
+  if (length(atom_lines) == 0L) return(NA_real_)
+
+  raw_vals <- trimws(substr(atom_lines, 61L, 66L))
+  vals <- suppressWarnings(as.numeric(raw_vals))
+  vals <- vals[!is.na(vals) & is.finite(vals)]
+  if (length(vals) == 0L) return(NA_real_)
+  mean(vals)
+}
+
 #' Resolve 3D Macromolecular Structure for a Feature
 #'
 #' Attempts to locate or fetch a 3D coordinate model (.pdb / .cif) for a phage genomic
@@ -93,6 +265,11 @@ build_rcsb_seq_query <- function(aa_seq, evalue_cutoff = 0.1, identity_cutoff = 
 #' @param fold_endpoint Character or NULL. Optional HTTP folding endpoint URL (defaults to \code{PHAROS_FOLD_ENDPOINT}).
 #' @param fold_cmd Character or NULL. Optional local folding CLI command (defaults to \code{PHAROS_FOLD_CMD}).
 #' @param allow_remote Logical. Whether to query remote public databases (AlphaFold DB, UniProt, RCSB PDB, ESMFold) when no local model is found (default TRUE).
+#' @param phold_hit_id Character or NULL. Optional Phold structural hit ID (PDB ID, UniProt/AlphaFold accession, or BFVD/Foldseek ID).
+#' @param annotation_notes Character or NULL. Optional annotation notes that may contain structural hit IDs.
+#' @param preferred_source Character. Resolution strategy: \code{"auto"} (default, local -> homologs -> folding),
+#'   \code{"pdb"} (local and RCSB/UniProt/AlphaFold homologs only; skip folding), or
+#'   \code{"esmfold"} (local/cache and de novo folding only; skip remote homolog lookups).
 #' @return A list with fields:
 #'   \item{found}{Logical, TRUE if structure coordinates or remote model URL found.}
 #'   \item{source}{Character: 'local', 'alphafold', 'pdb', 'custom_api', 'custom_cli', 'esmfold', or 'none'.}
@@ -101,6 +278,8 @@ build_rcsb_seq_query <- function(aa_seq, evalue_cutoff = 0.1, identity_cutoff = 
 #'   \item{data}{Character: direct file content string, data URL, or remote CDN URL.}
 #'   \item{label}{Character: human-readable label / accession / description.}
 #'   \item{error}{Character or NULL: message if resolution failed or not found.}
+#'   \item{has_aa_for_fold}{Logical: TRUE if \code{aa_seq} is 20-400 aa (eligible for ESMFold API).}
+#'   \item{esmfold_skipped_reason}{Character or NULL: explanation when ESMFold is skipped or ineligible.}
 #' @export
 resolve_feature_structure <- function(locus_tag,
                                       gene_symbol = NULL,
@@ -113,14 +292,53 @@ resolve_feature_structure <- function(locus_tag,
                                       use_cache = TRUE,
                                       fold_endpoint = NULL,
                                       fold_cmd = NULL,
-                                      allow_remote = TRUE) {
+                                      allow_remote = TRUE,
+                                      phold_hit_id = NULL,
+                                      annotation_notes = NULL,
+                                      preferred_source = c("auto", "pdb", "esmfold")) {
+  if (is.null(preferred_source) || length(preferred_source) == 0L) {
+    preferred_source <- "auto"
+  }
+  preferred_source <- match.arg(preferred_source)
+
+  clean_aa <- if (!is.null(aa_seq) && nzchar(trimws(aa_seq))) gsub("\\s+", "", trimws(aa_seq)) else NULL
+  aa_len <- if (!is.null(clean_aa)) nchar(clean_aa) else 0L
+  has_aa_for_fold <- !is.null(clean_aa) && aa_len >= 20L && aa_len <= 400L
+
+  esmfold_skipped_reason <- if (preferred_source == "pdb") {
+    "ESMFold skipped because preferred_source is 'pdb'."
+  } else if (!isTRUE(allow_remote)) {
+    "ESMFold skipped because allow_remote is FALSE."
+  } else if (is.null(clean_aa) || aa_len == 0L) {
+    "No amino acid sequence available for ESMFold."
+  } else if (aa_len < 20L) {
+    sprintf("Sequence length (%d aa) is below the 20 aa ESMFold minimum.", aa_len)
+  } else if (aa_len > 400L) {
+    sprintf("Sequence length (%d aa) exceeds the 400 aa ESMFold API limit.", aa_len)
+  } else {
+    NULL
+  }
+
+  make_result <- function(found, source, format = NULL, data_type = "none",
+                          data = NULL, label = "", error = NULL,
+                          skip_reason = esmfold_skipped_reason) {
+    list(
+      found = found,
+      source = source,
+      format = format,
+      data_type = data_type,
+      data = data,
+      label = label,
+      error = error,
+      has_aa_for_fold = has_aa_for_fold,
+      esmfold_skipped_reason = skip_reason
+    )
+  }
+
   if (is.null(locus_tag) || !nzchar(trimws(locus_tag))) {
-    return(list(
+    return(make_result(
       found = FALSE,
       source = "none",
-      format = NULL,
-      data_type = "none",
-      data = NULL,
       label = "No locus tag provided",
       error = "Locus tag is empty."
     ))
@@ -128,7 +346,6 @@ resolve_feature_structure <- function(locus_tag,
 
   clean_locus <- trimws(locus_tag)
   clean_gene  <- if (!is.null(gene_symbol) && nzchar(trimws(gene_symbol))) trimws(gene_symbol) else NULL
-  clean_aa    <- if (!is.null(aa_seq) && nzchar(trimws(aa_seq))) gsub("\\s+", "", trimws(aa_seq)) else NULL
 
   # --------------------------------------------------------------------------
   # 1. Search Local Filesystem Candidates
@@ -195,340 +412,323 @@ resolve_feature_structure <- function(locus_tag,
           error = function(e) NULL
         )
         if (!is.null(content_txt) && nzchar(content_txt)) {
-          return(list(
+          return(make_result(
             found = TRUE,
             source = "local",
             format = fmt,
             data_type = "content",
             data = content_txt,
-            label = paste0("Local file: ", basename(matched_file)),
-            error = NULL
+            label = paste0("Local file: ", basename(matched_file))
           ))
         }
       }
     }
   }
 
-  if (isTRUE(allow_remote)) {
-  # --------------------------------------------------------------------------
-  # 2. Query AlphaFold Database API (by Locus or UniProt)
-  # --------------------------------------------------------------------------
-  # Try direct AlphaFold DB query with locus tag or accession
-  af_candidates <- c(clean_locus)
-  if (!is.null(clean_gene)) af_candidates <- c(af_candidates, clean_gene)
-
-  for (cand_id in af_candidates) {
-    af_res <- tryCatch({
-      httr::GET(
-        paste0("https://alphafold.ebi.ac.uk/api/prediction/", cand_id),
-        httr::timeout(6)
-      )
-    }, error = function(e) NULL)
-
-    if (!is.null(af_res) && httr::status_code(af_res) == 200) {
-      af_data <- tryCatch({
-        jsonlite::fromJSON(httr::content(af_res, as = "text", encoding = "UTF-8"))
+  if (isTRUE(allow_remote) && preferred_source %in% c("auto", "pdb")) {
+    fetch_alphafold_entry <- function(acc, label) {
+      af_res <- tryCatch({
+        httr::GET(
+          paste0("https://alphafold.ebi.ac.uk/api/prediction/", acc),
+          httr::timeout(6)
+        )
       }, error = function(e) NULL)
 
-      if (!is.null(af_data)) {
-        # Check for cifUrl or pdbUrl
-        cif_url <- if (!is.null(af_data$cifUrl)) af_data$cifUrl[1] else NULL
-        pdb_url <- if (!is.null(af_data$pdbUrl)) af_data$pdbUrl[1] else NULL
-        target_url <- if (!is.null(cif_url) && nzchar(cif_url)) cif_url else pdb_url
-        target_fmt <- if (!is.null(cif_url) && nzchar(cif_url)) "cif" else "pdb"
-
-        if (!is.null(target_url) && nzchar(target_url)) {
-          return(list(
-            found = TRUE,
-            source = "alphafold",
-            format = target_fmt,
-            data_type = "url",
-            data = target_url,
-            label = paste0("AlphaFold DB (", cand_id, ")"),
-            error = NULL
-          ))
-        }
-      }
-    }
-  }
-
-  # --------------------------------------------------------------------------
-  # 3. Query UniProt to map Gene / Locus / Product to Accession and Structures
-  # --------------------------------------------------------------------------
-  resolve_uniprot_query <- function(up_url) {
-    up_res <- tryCatch({
-      httr::GET(up_url, httr::timeout(6))
-    }, error = function(e) NULL)
-
-    if (!is.null(up_res) && httr::status_code(up_res) == 200) {
-      up_data <- tryCatch({
-        jsonlite::fromJSON(httr::content(up_res, as = "text", encoding = "UTF-8"))
-      }, error = function(e) NULL)
-
-      if (!is.null(up_data) && !is.null(up_data$results) && length(up_data$results) > 0 && nrow(up_data$results) > 0) {
-        primary_acc <- up_data$results$primaryAccession[1]
-
-        # Check AlphaFold DB for mapped UniProt Accession
-        af_res2 <- tryCatch({
-          httr::GET(paste0("https://alphafold.ebi.ac.uk/api/prediction/", primary_acc), httr::timeout(6))
+      if (!is.null(af_res) && httr::status_code(af_res) == 200) {
+        af_data <- tryCatch({
+          jsonlite::fromJSON(httr::content(af_res, as = "text", encoding = "UTF-8"))
         }, error = function(e) NULL)
 
-        if (!is.null(af_res2) && httr::status_code(af_res2) == 200) {
-          af_data2 <- tryCatch({
-            jsonlite::fromJSON(httr::content(af_res2, as = "text", encoding = "UTF-8"))
-          }, error = function(e) NULL)
+        if (!is.null(af_data)) {
+          cif_url <- if (!is.null(af_data$cifUrl)) af_data$cifUrl[1] else NULL
+          pdb_url <- if (!is.null(af_data$pdbUrl)) af_data$pdbUrl[1] else NULL
+          target_url <- if (!is.null(cif_url) && nzchar(cif_url)) cif_url else pdb_url
+          target_fmt <- if (!is.null(cif_url) && nzchar(cif_url)) "cif" else "pdb"
 
-          if (!is.null(af_data2)) {
-            cif_url <- if (!is.null(af_data2$cifUrl)) af_data2$cifUrl[1] else NULL
-            pdb_url <- if (!is.null(af_data2$pdbUrl)) af_data2$pdbUrl[1] else NULL
-            target_url <- if (!is.null(cif_url) && nzchar(cif_url)) cif_url else pdb_url
-            target_fmt <- if (!is.null(cif_url) && nzchar(cif_url)) "cif" else "pdb"
-
-            if (!is.null(target_url) && nzchar(target_url)) {
-              return(list(
-                found = TRUE,
-                source = "alphafold",
-                format = target_fmt,
-                data_type = "url",
-                data = target_url,
-                label = paste0("AlphaFold DB (UniProt: ", primary_acc, ")"),
-                error = NULL
-              ))
-            }
-          }
-        }
-
-        # If AlphaFold DB did not have it, check UniProt for experimental PDB cross-references
-        xrefs <- up_data$results$uniProtKBCrossReferences[[1]]
-        if (!is.null(xrefs) && "database" %in% names(xrefs)) {
-          pdb_rows <- xrefs[xrefs$database == "PDB", ]
-          if (nrow(pdb_rows) > 0 && !is.na(pdb_rows$id[1])) {
-            pdb_id <- pdb_rows$id[1]
-            rcsb_url <- paste0("https://files.rcsb.org/download/", pdb_id, ".cif")
-            return(list(
+          if (!is.null(target_url) && nzchar(target_url)) {
+            return(make_result(
               found = TRUE,
-              source = "pdb",
-              format = "cif",
+              source = "alphafold",
+              format = target_fmt,
               data_type = "url",
-              data = rcsb_url,
-              label = paste0("RCSB PDB (ID: ", pdb_id, ", UniProt: ", primary_acc, ")"),
-              error = NULL
+              data = target_url,
+              label = label
             ))
           }
         }
       }
+      NULL
     }
-    NULL
-  }
 
-  uniprot_query <- paste0("query=(", clean_locus, ")")
-  if (!is.null(clean_gene)) {
-    uniprot_query <- paste0("query=(gene:", clean_gene, "+OR+", clean_locus, ")")
-  }
-  up_url <- paste0("https://rest.uniprot.org/uniprotkb/search?", uniprot_query, "&format=json&size=1")
-  up_hit <- resolve_uniprot_query(up_url)
-  if (!is.null(up_hit)) return(up_hit)
-
-  # 3b. Query UniProt by viral protein product name if non-hypothetical
-  clean_product <- if (!is.null(product) && nzchar(trimws(product))) trimws(product) else NULL
-  if (!is.null(clean_product) && tolower(clean_product) != "hypothetical protein") {
-    prod_url <- paste0(
-      "https://rest.uniprot.org/uniprotkb/search?query=(protein_name:\"",
-      utils::URLencode(clean_product, reserved = TRUE),
-      "\")+AND+(taxonomy_id:10239)&format=json&size=1"
-    )
-    prod_hit <- resolve_uniprot_query(prod_url)
-    if (!is.null(prod_hit)) return(prod_hit)
-  }
-
-  # If clean_gene looks like a 4-letter PDB code (e.g. 1CRN, 2CRO)
-  if (!is.null(clean_gene) && grepl("^[0-9][a-zA-Z0-9]{3}$", clean_gene)) {
-    rcsb_res <- tryCatch({
-      httr::HEAD(paste0("https://files.rcsb.org/download/", toupper(clean_gene), ".cif"), httr::timeout(4))
-    }, error = function(e) NULL)
-    if (!is.null(rcsb_res) && httr::status_code(rcsb_res) == 200) {
-      return(list(
-        found = TRUE,
-        source = "pdb",
-        format = "cif",
-        data_type = "url",
-        data = paste0("https://files.rcsb.org/download/", toupper(clean_gene), ".cif"),
-        label = paste0("RCSB PDB (ID: ", toupper(clean_gene), ")"),
-        error = NULL
-      ))
+    fetch_rcsb_cif <- function(pdb_id, label) {
+      rcsb_url <- paste0("https://files.rcsb.org/download/", toupper(pdb_id), ".cif")
+      head_res <- tryCatch(httr::HEAD(rcsb_url, httr::timeout(4)), error = function(e) NULL)
+      if (!is.null(head_res) && httr::status_code(head_res) == 200) {
+        return(make_result(
+          found = TRUE,
+          source = "pdb",
+          format = "cif",
+          data_type = "url",
+          data = rcsb_url,
+          label = label
+        ))
+      }
+      NULL
     }
-  }
 
-  # 3c. RCSB PDB Sequence Search API (works for any protein length >= 20 aa)
-  if (!is.null(clean_aa) && nchar(clean_aa) >= 20) {
-    rcsb_seq_res <- tryCatch({
-      httr::POST(
-        "https://search.rcsb.org/rcsbsearch/v2/query",
-        body = build_rcsb_seq_query(clean_aa),
-        encode = "json",
-        httr::timeout(8)
-      )
-    }, error = function(e) NULL)
-
-    if (!is.null(rcsb_seq_res) && httr::status_code(rcsb_seq_res) == 200) {
-      rcsb_data <- tryCatch({
-        jsonlite::fromJSON(httr::content(rcsb_seq_res, as = "text", encoding = "UTF-8"))
+    resolve_uniprot_query <- function(up_url) {
+      up_res <- tryCatch({
+        httr::GET(up_url, httr::timeout(6))
       }, error = function(e) NULL)
 
-      if (!is.null(rcsb_data) && !is.null(rcsb_data$result_set) &&
-          is.data.frame(rcsb_data$result_set) && nrow(rcsb_data$result_set) > 0 &&
-          !is.na(rcsb_data$result_set$identifier[1])) {
-        top_id <- sub("_.*$", "", as.character(rcsb_data$result_set$identifier[1]))
-        rcsb_url <- paste0("https://files.rcsb.org/download/", top_id, ".cif")
-        head_res <- tryCatch(httr::HEAD(rcsb_url, httr::timeout(4)), error = function(e) NULL)
-        if (!is.null(head_res) && httr::status_code(head_res) == 200) {
-          return(list(
+      if (!is.null(up_res) && httr::status_code(up_res) == 200) {
+        up_data <- tryCatch({
+          jsonlite::fromJSON(httr::content(up_res, as = "text", encoding = "UTF-8"))
+        }, error = function(e) NULL)
+
+        if (!is.null(up_data) && !is.null(up_data$results) && length(up_data$results) > 0 && nrow(up_data$results) > 0) {
+          primary_acc <- up_data$results$primaryAccession[1]
+
+          af_hit <- fetch_alphafold_entry(
+            primary_acc,
+            label = paste0("AlphaFold DB (UniProt: ", primary_acc, ")")
+          )
+          if (!is.null(af_hit)) return(af_hit)
+
+          xrefs <- up_data$results$uniProtKBCrossReferences[[1]]
+          if (!is.null(xrefs) && "database" %in% names(xrefs)) {
+            pdb_rows <- xrefs[xrefs$database == "PDB", ]
+            if (nrow(pdb_rows) > 0 && !is.na(pdb_rows$id[1])) {
+              pdb_id <- pdb_rows$id[1]
+              return(make_result(
+                found = TRUE,
+                source = "pdb",
+                format = "cif",
+                data_type = "url",
+                data = paste0("https://files.rcsb.org/download/", pdb_id, ".cif"),
+                label = paste0("RCSB PDB (ID: ", pdb_id, ", UniProt: ", primary_acc, ")")
+              ))
+            }
+          }
+        }
+      }
+      NULL
+    }
+
+    # ------------------------------------------------------------------------
+    # 1b. Direct Phold Structural Hit ID Lookup (PDB / AlphaFold / BFVD)
+    # ------------------------------------------------------------------------
+    phold_info <- extract_phold_structure_id(phold_hit_id, annotation_notes)
+    if (!is.null(phold_info)) {
+      if (identical(phold_info$type, "pdb")) {
+        phold_pdb <- fetch_rcsb_cif(
+          phold_info$id,
+          label = paste0("RCSB PDB (Phold hit: ", phold_info$id, ")")
+        )
+        if (!is.null(phold_pdb)) return(phold_pdb)
+      } else {
+        phold_af <- fetch_alphafold_entry(
+          phold_info$id,
+          label = paste0("AlphaFold DB (Phold hit: ", phold_info$id, ")")
+        )
+        if (!is.null(phold_af)) return(phold_af)
+
+        if (phold_info$type %in% c("alphafold", "uniprot", "bfvd")) {
+          up_phold_url <- paste0(
+            "https://rest.uniprot.org/uniprotkb/search?query=(accession:",
+            phold_info$id,
+            ")&format=json&size=1"
+          )
+          up_phold_hit <- resolve_uniprot_query(up_phold_url)
+          if (!is.null(up_phold_hit)) return(up_phold_hit)
+        }
+      }
+    }
+
+    # ------------------------------------------------------------------------
+    # 2. RCSB PDB Sequence Search API (primary sequence-based homolog lookup)
+    # ------------------------------------------------------------------------
+    if (!is.null(clean_aa) && nchar(clean_aa) >= 20) {
+      rcsb_seq_res <- tryCatch({
+        httr::POST(
+          "https://search.rcsb.org/rcsbsearch/v2/query",
+          body = build_rcsb_seq_query(clean_aa),
+          encode = "json",
+          httr::timeout(8)
+        )
+      }, error = function(e) NULL)
+
+      if (!is.null(rcsb_seq_res) && httr::status_code(rcsb_seq_res) == 200) {
+        rcsb_data <- tryCatch({
+          jsonlite::fromJSON(httr::content(rcsb_seq_res, as = "text", encoding = "UTF-8"))
+        }, error = function(e) NULL)
+
+        if (!is.null(rcsb_data) && !is.null(rcsb_data$result_set) &&
+            is.data.frame(rcsb_data$result_set) && nrow(rcsb_data$result_set) > 0 &&
+            !is.na(rcsb_data$result_set$identifier[1])) {
+          top_id <- sub("_.*$", "", as.character(rcsb_data$result_set$identifier[1]))
+          seq_hit <- fetch_rcsb_cif(
+            top_id,
+            label = paste0("RCSB PDB Seq Match (ID: ", top_id, ")")
+          )
+          if (!is.null(seq_hit)) return(seq_hit)
+        }
+      }
+    }
+
+    # ------------------------------------------------------------------------
+    # 3. Viral-Scoped UniProt Product Lookup (never query by locus_tag)
+    # ------------------------------------------------------------------------
+    clean_product <- if (!is.null(product) && nzchar(trimws(product))) trimws(product) else NULL
+    if (!is.null(clean_product) && !grepl("hypothetical|unknown|uncharacterized", clean_product, ignore.case = TRUE)) {
+      prod_url <- paste0(
+        "https://rest.uniprot.org/uniprotkb/search?query=(protein_name:\"",
+        utils::URLencode(clean_product, reserved = TRUE),
+        "\")+AND+(taxonomy_id:10239)&format=json&size=1"
+      )
+      prod_hit <- resolve_uniprot_query(prod_url)
+      if (!is.null(prod_hit)) return(prod_hit)
+    }
+
+    # If clean_gene looks explicitly like a 4-letter PDB code (e.g. 1CRN, 2CRO)
+    if (!is.null(clean_gene) && grepl("^[0-9][a-zA-Z0-9]{3}$", clean_gene)) {
+      pdb_hit <- fetch_rcsb_cif(
+        clean_gene,
+        label = paste0("RCSB PDB (ID: ", toupper(clean_gene), ")")
+      )
+      if (!is.null(pdb_hit)) return(pdb_hit)
+    }
+  } # end if (isTRUE(allow_remote) && preferred_source %in% c("auto", "pdb"))
+
+  if (preferred_source %in% c("auto", "esmfold")) {
+    # ------------------------------------------------------------------------
+    # 4a. Configurable Local / External Folding Predictor Hook
+    # ------------------------------------------------------------------------
+    endpoint <- if (!is.null(fold_endpoint) && nzchar(trimws(fold_endpoint))) {
+      trimws(fold_endpoint)
+    } else {
+      trimws(Sys.getenv("PHAROS_FOLD_ENDPOINT", unset = ""))
+    }
+
+    if (nzchar(endpoint) && !is.null(clean_aa) && nzchar(clean_aa)) {
+      api_key <- trimws(Sys.getenv("PHAROS_FOLD_API_KEY", unset = ""))
+      hdrs <- if (nzchar(api_key)) httr::add_headers(Authorization = paste("Bearer", api_key)) else NULL
+      api_res <- tryCatch({
+        if (!is.null(hdrs)) {
+          httr::POST(
+            endpoint,
+            hdrs,
+            body = list(sequence = clean_aa, locus_tag = clean_locus),
+            encode = "json",
+            httr::timeout(30)
+          )
+        } else {
+          httr::POST(
+            endpoint,
+            body = list(sequence = clean_aa, locus_tag = clean_locus),
+            encode = "json",
+            httr::timeout(30)
+          )
+        }
+      }, error = function(e) NULL)
+
+      if (!is.null(api_res) && httr::status_code(api_res) == 200) {
+        api_txt <- tryCatch(
+          httr::content(api_res, as = "text", encoding = "UTF-8"),
+          error = function(e) NULL
+        )
+        if (!is.null(api_txt) && grepl("^(ATOM|HEADER|PARENT|data_)", api_txt)) {
+          api_fmt <- if (grepl("^data_", api_txt)) "cif" else "pdb"
+          if (isTRUE(use_cache)) {
+            cache_structure_content(clean_locus, api_txt, format = api_fmt, cache_dir = cache_dir)
+          }
+          return(make_result(
             found = TRUE,
-            source = "pdb",
-            format = "cif",
-            data_type = "url",
-            data = rcsb_url,
-            label = paste0("RCSB PDB Seq Match (ID: ", top_id, ")"),
-            error = NULL
+            source = "custom_api",
+            format = api_fmt,
+            data_type = "content",
+            data = api_txt,
+            label = paste0("Custom Fold API (", clean_locus, ")")
           ))
         }
       }
     }
-  }
-  } # end if (isTRUE(allow_remote))
 
-  # --------------------------------------------------------------------------
-  # 4a. Configurable Local / External Folding Predictor Hook
-  # --------------------------------------------------------------------------
-  endpoint <- if (!is.null(fold_endpoint) && nzchar(trimws(fold_endpoint))) {
-    trimws(fold_endpoint)
-  } else {
-    trimws(Sys.getenv("PHAROS_FOLD_ENDPOINT", unset = ""))
-  }
+    cmd <- if (!is.null(fold_cmd) && nzchar(trimws(fold_cmd))) {
+      trimws(fold_cmd)
+    } else {
+      trimws(Sys.getenv("PHAROS_FOLD_CMD", unset = ""))
+    }
 
-  if (nzchar(endpoint) && !is.null(clean_aa) && nzchar(clean_aa)) {
-    api_key <- trimws(Sys.getenv("PHAROS_FOLD_API_KEY", unset = ""))
-    hdrs <- if (nzchar(api_key)) httr::add_headers(Authorization = paste("Bearer", api_key)) else NULL
-    api_res <- tryCatch({
-      if (!is.null(hdrs)) {
-        httr::POST(
-          endpoint,
-          hdrs,
-          body = list(sequence = clean_aa, locus_tag = clean_locus),
-          encode = "json",
-          httr::timeout(30)
-        )
-      } else {
-        httr::POST(
-          endpoint,
-          body = list(sequence = clean_aa, locus_tag = clean_locus),
-          encode = "json",
-          httr::timeout(30)
-        )
-      }
-    }, error = function(e) NULL)
-
-    if (!is.null(api_res) && httr::status_code(api_res) == 200) {
-      api_txt <- tryCatch(
-        httr::content(api_res, as = "text", encoding = "UTF-8"),
-        error = function(e) NULL
-      )
-      if (!is.null(api_txt) && grepl("^(ATOM|HEADER|PARENT|data_)", api_txt)) {
-        api_fmt <- if (grepl("^data_", api_txt)) "cif" else "pdb"
-        if (isTRUE(use_cache)) {
-          cache_structure_content(clean_locus, api_txt, format = api_fmt, cache_dir = cache_dir)
+    if (nzchar(cmd) && !is.null(clean_aa) && nzchar(clean_aa)) {
+      tmp_fasta <- tempfile(fileext = ".fasta")
+      out_file <- tempfile(fileext = ".pdb")
+      cli_res <- tryCatch({
+        writeChar(paste0(">", clean_locus, "\n", clean_aa, "\n"), tmp_fasta, eos = NULL)
+        system2(cmd, args = c(tmp_fasta, out_file), stdout = TRUE, stderr = TRUE)
+        if (file.exists(out_file) && isTRUE(file.info(out_file)$size > 0)) {
+          readChar(out_file, file.info(out_file)$size)
+        } else {
+          NULL
         }
-        return(list(
+      }, error = function(e) NULL)
+      unlink(c(tmp_fasta, out_file))
+
+      if (!is.null(cli_res) && grepl("^(ATOM|HEADER|PARENT|data_)", cli_res)) {
+        cli_fmt <- if (grepl("^data_", cli_res)) "cif" else "pdb"
+        if (isTRUE(use_cache)) {
+          cache_structure_content(clean_locus, cli_res, format = cli_fmt, cache_dir = cache_dir)
+        }
+        return(make_result(
           found = TRUE,
-          source = "custom_api",
-          format = api_fmt,
+          source = "custom_cli",
+          format = cli_fmt,
           data_type = "content",
-          data = api_txt,
-          label = paste0("Custom Fold API (", clean_locus, ")"),
-          error = NULL
+          data = cli_res,
+          label = paste0("Custom Fold CLI (", clean_locus, ")")
         ))
       }
     }
-  }
 
-  cmd <- if (!is.null(fold_cmd) && nzchar(trimws(fold_cmd))) {
-    trimws(fold_cmd)
-  } else {
-    trimws(Sys.getenv("PHAROS_FOLD_CMD", unset = ""))
-  }
+    # ------------------------------------------------------------------------
+    # 4b. ESMFold API Fallback (for sequences 20-400 aa)
+    # ------------------------------------------------------------------------
+    if (isTRUE(allow_remote) && has_aa_for_fold) {
+      esm_res <- tryCatch({
+        httr::POST(
+          "https://api.esmatlas.com/foldSequence/v1/pdb/",
+          body = clean_aa,
+          httr::timeout(15)
+        )
+      }, error = function(e) NULL)
 
-  if (nzchar(cmd) && !is.null(clean_aa) && nzchar(clean_aa)) {
-    tmp_fasta <- tempfile(fileext = ".fasta")
-    out_file <- tempfile(fileext = ".pdb")
-    cli_res <- tryCatch({
-      writeChar(paste0(">", clean_locus, "\n", clean_aa, "\n"), tmp_fasta, eos = NULL)
-      system2(cmd, args = c(tmp_fasta, out_file), stdout = TRUE, stderr = TRUE)
-      if (file.exists(out_file) && isTRUE(file.info(out_file)$size > 0)) {
-        readChar(out_file, file.info(out_file)$size)
-      } else {
-        NULL
-      }
-    }, error = function(e) NULL)
-    unlink(c(tmp_fasta, out_file))
-
-    if (!is.null(cli_res) && grepl("^(ATOM|HEADER|PARENT|data_)", cli_res)) {
-      cli_fmt <- if (grepl("^data_", cli_res)) "cif" else "pdb"
-      if (isTRUE(use_cache)) {
-        cache_structure_content(clean_locus, cli_res, format = cli_fmt, cache_dir = cache_dir)
-      }
-      return(list(
-        found = TRUE,
-        source = "custom_cli",
-        format = cli_fmt,
-        data_type = "content",
-        data = cli_res,
-        label = paste0("Custom Fold CLI (", clean_locus, ")"),
-        error = NULL
-      ))
-    }
-  }
-
-  # --------------------------------------------------------------------------
-  # 4b. ESMFold API Fallback (for sequences 20-400 aa)
-  # --------------------------------------------------------------------------
-  if (isTRUE(allow_remote) && !is.null(clean_aa) && nchar(clean_aa) >= 20 && nchar(clean_aa) <= 400) {
-    esm_res <- tryCatch({
-      httr::POST(
-        "https://api.esmatlas.com/foldSequence/v1/pdb/",
-        body = clean_aa,
-        httr::timeout(15)
-      )
-    }, error = function(e) NULL)
-
-    if (!is.null(esm_res) && httr::status_code(esm_res) == 200) {
-      pdb_txt <- tryCatch(
-        httr::content(esm_res, as = "text", encoding = "UTF-8"),
-        error = function(e) NULL
-      )
-      if (!is.null(pdb_txt) && grepl("^(ATOM|HEADER|PARENT)", pdb_txt)) {
-        if (isTRUE(use_cache)) {
-          cache_structure_content(clean_locus, pdb_txt, format = "pdb", cache_dir = cache_dir)
+      if (!is.null(esm_res) && httr::status_code(esm_res) == 200) {
+        pdb_txt <- tryCatch(
+          httr::content(esm_res, as = "text", encoding = "UTF-8"),
+          error = function(e) NULL
+        )
+        if (!is.null(pdb_txt) && grepl("^(ATOM|HEADER|PARENT)", pdb_txt)) {
+          if (isTRUE(use_cache)) {
+            cache_structure_content(clean_locus, pdb_txt, format = "pdb", cache_dir = cache_dir)
+          }
+          return(make_result(
+            found = TRUE,
+            source = "esmfold",
+            format = "pdb",
+            data_type = "content",
+            data = pdb_txt,
+            label = paste0("ESMFold Predicted Structure (", clean_locus, ")"),
+            skip_reason = NULL
+          ))
         }
-        return(list(
-          found = TRUE,
-          source = "esmfold",
-          format = "pdb",
-          data_type = "content",
-          data = pdb_txt,
-          label = paste0("ESMFold Predicted Structure (", clean_locus, ")"),
-          error = NULL
-        ))
       }
     }
-  }
+  } # end if (preferred_source %in% c("auto", "esmfold"))
 
   # None found
-  list(
+  make_result(
     found = FALSE,
     source = "none",
-    format = NULL,
-    data_type = "none",
-    data = NULL,
     label = paste0("No 3D structure found for ", clean_locus),
     error = "No predicted or experimental tertiary structure model found in local PHANTOM run or AlphaFold/PDB databases."
   )
