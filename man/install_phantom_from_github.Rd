@@ -4,16 +4,26 @@
 \alias{install_phantom_from_github}
 \title{Install PHANTOM from the Latest GitHub Release}
 \usage{
-install_phantom_from_github(repo = "DKutzen22/phantom", install_dir = NULL)
+install_phantom_from_github(
+  repo = "DKutzen22/phantom",
+  install_dir = NULL,
+  backend = c("local", "wsl", "docker"),
+  backend_opts = list()
+)
 }
 \arguments{
 \item{repo}{GitHub repository slug (default: \code{"DKutzen22/phantom"}).}
 
 \item{install_dir}{Target installation directory (defaults to
 \code{file.path(tools::R_user_dir("pharos", "data"), "phantom")}).}
+
+\item{backend}{Target backend: \code{"local"}, \code{"wsl"}, or \code{"docker"}.}
+
+\item{backend_opts}{Optional named list of backend-specific options
+(\code{wsl_distro}, \code{docker_image}).}
 }
 \value{
-A list with \code{installed}, \code{install_dir}, and \code{version}.
+A list with \code{installed}, \code{install_dir}, \code{version}, and \code{backend}.
 }
 \description{
 Install PHANTOM from the Latest GitHub Release

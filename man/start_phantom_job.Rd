@@ -13,7 +13,9 @@ start_phantom_job(
   cores = 4,
   device = "auto",
   executor = c("local", "slurm", "k8s"),
-  program = c("all", "phold_phynteny", "pharokka", "phold", "phynteny")
+  program = c("all", "phold_phynteny", "pharokka", "phold", "phynteny"),
+  backend = c("auto", "local", "wsl", "docker", "ssh"),
+  backend_opts = list()
 )
 }
 \arguments{
@@ -34,6 +36,11 @@ start_phantom_job(
 \item{executor}{Execution target: 'local', 'slurm', or 'k8s' (default: 'local').}
 
 \item{program}{Target pipeline tool: 'all', 'phold_phynteny', 'pharokka', 'phold', or 'phynteny'.}
+
+\item{backend}{Execution backend: 'auto', 'local', 'wsl', 'docker', or 'ssh'.}
+
+\item{backend_opts}{Optional named list of backend-specific options
+(\code{wsl_distro}, \code{docker_image}, \code{ssh_host}, \code{ssh_user}, \code{ssh_remote_dir}).}
 }
 \value{
 Job handle object with active process.

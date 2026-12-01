@@ -2,17 +2,27 @@
 % Please edit documentation in R/pipeline_runner.R
 \name{detect_phantom_installation}
 \alias{detect_phantom_installation}
-\title{Detect Local PHANTOM Installation}
+\title{Detect PHANTOM Installation Across Backends}
 \usage{
-detect_phantom_installation(phantom_root = NULL)
+detect_phantom_installation(
+  phantom_root = NULL,
+  backend = c("auto", "local", "wsl", "docker", "ssh"),
+  backend_opts = list()
+)
 }
 \arguments{
 \item{phantom_root}{Optional explicit PHANTOM repository root path.}
+
+\item{backend}{Execution backend: \code{"auto"}, \code{"local"}, \code{"wsl"},
+\code{"docker"}, or \code{"ssh"}.}
+
+\item{backend_opts}{Optional named list of backend-specific options
+(\code{wsl_distro}, \code{docker_image}, \code{ssh_host}, \code{ssh_user}).}
 }
 \value{
-A list with \code{installed} (logical), \code{executable},
+A list with \code{installed} (logical), \code{backend}, \code{executable},
   \code{phantom_root}, and \code{reason}.
 }
 \description{
-Detect Local PHANTOM Installation
+Detect PHANTOM Installation Across Backends
 }
