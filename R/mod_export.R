@@ -53,8 +53,44 @@ mod_export_ui <- function(id) {
               label = NULL,
               choices = c(
                 "Active Isolate Only" = "selected",
+                "Selected Isolates" = "custom",
                 "All Isolates in Database" = "all"
               )
+            ),
+            shiny::conditionalPanel(
+              condition = sprintf("input['%s'] === 'custom'", ns("export_scope")),
+              shiny::selectizeInput(
+                ns("selected_phages_picker"),
+                "Choose Isolates",
+                choices = NULL,
+                multiple = TRUE,
+                options = list(plugins = list("remove_button"), placeholder = "Select one or more phages...")
+              )
+            )
+          )
+        ),
+        shiny::div(
+          class = "p-3 border rounded-3 bg-white mb-3",
+          shiny::tags$h6(class = "fw-bold text-main mb-2", "Protein / Feature Filters (FASTA & Tabular)"),
+          shiny::p(class = "text-muted fs-8 mb-3", "Optional filters to export a specific protein group (e.g., all terminases or head/packaging proteins) across the selected phages into a single file."),
+          bslib::layout_columns(
+            col_widths = c(4, 4, 4),
+            shiny::selectizeInput(
+              ns("filter_phrog_category"),
+              "PHROG Category",
+              choices = NULL,
+              multiple = TRUE,
+              options = list(plugins = list("remove_button"), placeholder = "All categories")
+            ),
+            shiny::textInput(
+              ns("filter_phrog_id"),
+              "PHROG ID(s)",
+              placeholder = "e.g. phrog_1, phrog_254"
+            ),
+            shiny::textInput(
+              ns("filter_product_query"),
+              "Product Keyword",
+              placeholder = "e.g. terminase, capsid, holin"
             )
           )
         ),
@@ -64,8 +100,7 @@ mod_export_ui <- function(id) {
             ns("btn_download"),
             "Download Files",
             class = "btn-primary btn-lg"
-          ),
-          shiny::tags$span(class = "text-muted fs-7", "Direct binary streaming enabled")
+          )
         )
       )
     )
@@ -80,6 +115,14 @@ mod_export_ui <- function(id) {
 #' @export
 mod_export_server <- function(id, pool, selected_phage_id) {
   shiny::moduleServer(id, function(input, output, session) {
+    shiny::observe({
+      phages <- tryCatch(query_phage_catalog(pool)$phage_id, error = function(e) character(0))
+      shiny::updateSelectizeInput(session, "selected_phages_picker", choices = phages, server = FALSE)
+
+      cats <- tryCatch(names(get_phrog_color_map()), error = function(e) character(0))
+      shiny::updateSelectizeInput(session, "filter_phrog_category", choices = cats, server = FALSE)
+    })
+
     output$btn_download <- shiny::downloadHandler(
       filename = function() {
         ext <- switch(input$export_format,
@@ -96,6 +139,9 @@ mod_export_server <- function(id, pool, selected_phage_id) {
         phage_ids <- if (input$export_scope == "selected") {
           p_id <- selected_phage_id()
           if (is.null(p_id)) character(0) else p_id
+        } else if (input$export_scope == "custom") {
+          sel <- input$selected_phages_picker
+          if (is.null(sel)) character(0) else sel
         } else {
           query_phage_catalog(pool)$phage_id
         }
@@ -103,6 +149,30 @@ mod_export_server <- function(id, pool, selected_phage_id) {
         if (length(phage_ids) == 0) {
           writeLines("No phages selected for export.", file)
           return()
+        }
+
+        cat_filter <- input$filter_phrog_category
+        raw_pid <- if (!is.null(input$filter_phrog_id)) trimws(as.character(input$filter_phrog_id)) else ""
+        pid_filter <- if (nzchar(raw_pid)) trimws(strsplit(raw_pid, ",")[[1]]) else character(0)
+        prod_filter <- if (!is.null(input$filter_product_query)) trimws(as.character(input$filter_product_query)) else ""
+
+        filter_features_df <- function(df) {
+          if (is.null(df) || nrow(df) == 0) return(df)
+          if (!is.null(cat_filter) && length(cat_filter) > 0) {
+            cats_l <- tolower(trimws(cat_filter))
+            f_cats <- tolower(trimws(ifelse(is.na(df$phrog_category), "unknown function", df$phrog_category)))
+            df <- df[f_cats %in% cats_l, , drop = FALSE]
+          }
+          if (length(pid_filter) > 0 && nrow(df) > 0) {
+            pids_l <- tolower(pid_filter[nzchar(pid_filter)])
+            f_pids <- tolower(trimws(ifelse(is.na(df$phrog_id), "", df$phrog_id)))
+            df <- df[f_pids %in% pids_l, , drop = FALSE]
+          }
+          if (nzchar(prod_filter) && nrow(df) > 0) {
+            f_prods <- tolower(ifelse(is.na(df$product), "", df$product))
+            df <- df[grepl(tolower(prod_filter), f_prods, fixed = TRUE), , drop = FALSE]
+          }
+          df
         }
 
         switch(input$export_format,
@@ -127,17 +197,24 @@ mod_export_server <- function(id, pool, selected_phage_id) {
               unlink(t_file)
             }
           },
-          "faa" = stream_fasta_export(pool, phage_ids, seq_type = "aa", output_file = file),
-          "fna" = stream_fasta_export(pool, phage_ids, seq_type = "nt", output_file = file),
+          "faa" = stream_fasta_export(
+            pool, phage_ids, seq_type = "aa", output_file = file,
+            phrog_category = cat_filter, phrog_id = pid_filter, product_query = prod_filter
+          ),
+          "fna" = stream_fasta_export(
+            pool, phage_ids, seq_type = "nt", output_file = file,
+            phrog_category = cat_filter, phrog_id = pid_filter, product_query = prod_filter
+          ),
           "xlsx" = {
             phages_df <- query_phage_catalog(pool)
+            phages_df <- phages_df[phages_df$phage_id %in% phage_ids, , drop = FALSE]
             features_list <- lapply(phage_ids, function(p) query_features_drilldown(pool, p))
-            all_features <- do.call(rbind, features_list)
+            all_features <- filter_features_df(do.call(rbind, features_list))
             export_excel_sheets(list(Phages = phages_df, Features = all_features), output_file = file)
           },
           "csv" = {
             features_list <- lapply(phage_ids, function(p) query_features_drilldown(pool, p))
-            all_features <- do.call(rbind, features_list)
+            all_features <- filter_features_df(do.call(rbind, features_list))
             utils::write.csv(all_features, file = file, row.names = FALSE)
           }
         )

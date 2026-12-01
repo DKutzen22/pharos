@@ -9,12 +9,22 @@
 #' @param seq_type Sequence type to export: \code{"aa"} for amino acid (default) or \code{"nt"} for nucleotide.
 #' @param output_file Path to the destination FASTA output file.
 #' @param chunk_size Number of feature records to fetch and write per streaming batch (default: 500).
+#' @param phrog_category Optional character vector of PHROG categories to filter by.
+#' @param phrog_id Optional character vector of PHROG IDs to filter by.
+#' @param product_query Optional case-insensitive substring filter for \code{product}.
 #' @return Invisibly returns the destination \code{output_file} path.
 #'
 #' @importFrom DBI dbSendQuery dbFetch dbClearResult
 #' @importFrom writexl write_xlsx
 #' @export
-stream_fasta_export <- function(pool, phage_ids, seq_type = c("aa", "nt"), output_file, chunk_size = 500) {
+stream_fasta_export <- function(pool,
+                                phage_ids,
+                                seq_type = c("aa", "nt"),
+                                output_file,
+                                chunk_size = 500,
+                                phrog_category = NULL,
+                                phrog_id = NULL,
+                                product_query = NULL) {
   seq_type <- match.arg(seq_type)
   stopifnot(length(phage_ids) > 0, nzchar(output_file))
 
@@ -30,10 +40,33 @@ stream_fasta_export <- function(pool, phage_ids, seq_type = c("aa", "nt"), outpu
     WHERE f.phage_id IN (%s) AND %s IS NOT NULL AND LENGTH(%s) > 0
   ", col_name, placeholders, col_name, col_name)
 
+  params <- as.list(phage_ids)
+
+  clean_cats <- if (!is.null(phrog_category)) tolower(trimws(as.character(phrog_category))) else character(0)
+  clean_cats <- clean_cats[nzchar(clean_cats)]
+  if (length(clean_cats) > 0) {
+    cat_ph <- paste(rep("?", length(clean_cats)), collapse = ", ")
+    sql <- paste0(sql, sprintf(" AND LOWER(COALESCE(a.phrog_category, 'unknown function')) IN (%s)", cat_ph))
+    params <- c(params, as.list(clean_cats))
+  }
+
+  clean_pids <- if (!is.null(phrog_id)) tolower(trimws(as.character(phrog_id))) else character(0)
+  clean_pids <- clean_pids[nzchar(clean_pids)]
+  if (length(clean_pids) > 0) {
+    pid_ph <- paste(rep("?", length(clean_pids)), collapse = ", ")
+    sql <- paste0(sql, sprintf(" AND LOWER(COALESCE(a.phrog_id, '')) IN (%s)", pid_ph))
+    params <- c(params, as.list(clean_pids))
+  }
+
+  if (!is.null(product_query) && length(product_query) > 0 && !is.na(product_query[1]) && nzchar(trimws(product_query[1]))) {
+    sql <- paste0(sql, " AND LOWER(COALESCE(a.product, '')) LIKE ?")
+    params <- c(params, list(paste0("%", tolower(trimws(as.character(product_query[1]))), "%")))
+  }
+
   con <- pool::poolCheckout(pool)
   on.exit(pool::poolReturn(con), add = TRUE)
 
-  res <- DBI::dbSendQuery(con, sql, params = as.list(phage_ids))
+  res <- DBI::dbSendQuery(con, sql, params = params)
   on.exit(DBI::dbClearResult(res), add = TRUE)
 
   out_conn <- file(output_file, open = "wt")
