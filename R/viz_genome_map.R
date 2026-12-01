@@ -102,7 +102,7 @@ plot_linear_genome <- function(features_df,
     if ("color_hex" %in% colnames(df)) {
       palette_df <- unique(df[!is.na(df$fill_var) & !is.na(df$color_hex), c("fill_var", "color_hex")])
       if (nrow(palette_df) > 0) {
-        color_map <- setNames(palette_df$color_hex, palette_df$fill_var)
+        color_map <- stats::setNames(palette_df$color_hex, palette_df$fill_var)
         p <- p + ggplot2::scale_fill_manual(values = color_map)
       }
     } else {
