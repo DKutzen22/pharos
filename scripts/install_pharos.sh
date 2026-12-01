@@ -71,12 +71,20 @@ echo "[Pharos] Using Rscript: ${RSCRIPT_BIN}"
 case "${OS_NAME}" in
   Darwin)
     APP_DIR="${HOME}/Applications/Pharos.app"
-    mkdir -p "${APP_DIR}/Contents/MacOS"
+    mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
     cat > "${APP_DIR}/Contents/MacOS/Pharos" <<EOF
 #!/usr/bin/env bash
 exec "${RSCRIPT_BIN}" -e 'pharos::run_pharos_app(launch.browser = TRUE)'
 EOF
     chmod +x "${APP_DIR}/Contents/MacOS/Pharos"
+
+    ICNS_SRC="$("${RSCRIPT_BIN}" -e 'cat(system.file("app/www/pharos.icns", package = "pharos"))' 2>/dev/null || true)"
+    ICON_PLIST_ENTRY=""
+    if [ -n "${ICNS_SRC}" ] && [ -f "${ICNS_SRC}" ]; then
+      cp "${ICNS_SRC}" "${APP_DIR}/Contents/Resources/Pharos.icns"
+      ICON_PLIST_ENTRY="  <key>CFBundleIconFile</key><string>Pharos</string>"
+    fi
+
     cat > "${APP_DIR}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -86,9 +94,11 @@ EOF
   <key>CFBundleIdentifier</key><string>org.kutzen.pharos</string>
   <key>CFBundleExecutable</key><string>Pharos</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+${ICON_PLIST_ENTRY}
 </dict>
 </plist>
 EOF
+    touch "${APP_DIR}"
     echo "[Pharos] Created macOS app launcher at ${APP_DIR}"
     ;;
   Linux)

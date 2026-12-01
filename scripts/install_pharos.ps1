@@ -22,7 +22,7 @@ if (-not $Rscript) {
   if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
     throw "winget.exe not found. Please install R (>= 4.2.0) from https://cran.r-project.org/bin/windows/base/"
   }
-  winget.exe install -e --id RProject.R --accept-package-agreements --accept-source-agreement
+  winget.exe install -e --id RProject.R --accept-package-agreements --accept-source-agreements
   $Rscript = Find-Rscript
   if (-not $Rscript) {
     throw "R installation completed, but Rscript.exe was not found. Restart PowerShell and re-run."
@@ -43,6 +43,7 @@ tryCatch(
 & $Rscript -e $InstallExpr
 
 # Create Windows Desktop .lnk shortcut
+$IconPath = (& $Rscript -e 'cat(system.file("app/www/pharos.ico", package = "pharos"))' 2>$null | Out-String).Trim()
 $Desktop = [Environment]::GetFolderPath("Desktop")
 $ShortcutPath = Join-Path $Desktop "Pharos.lnk"
 $WshShell = New-Object -ComObject WScript.Shell
@@ -51,6 +52,9 @@ $Shortcut.TargetPath = $Rscript
 $Shortcut.Arguments = "-e `"pharos::run_pharos_app(launch.browser = TRUE)`""
 $Shortcut.WorkingDirectory = $env:USERPROFILE
 $Shortcut.Description = "Pharos Phage Genome Analytics Hub"
+if ($IconPath -and (Test-Path $IconPath)) {
+  $Shortcut.IconLocation = "$IconPath,0"
+}
 $Shortcut.Save()
 Write-Host "[Pharos] Created Windows Desktop shortcut at $ShortcutPath"
 
