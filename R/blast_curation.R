@@ -8,13 +8,16 @@
 #'
 #' @param sequence Amino acid or nucleotide query sequence.
 #' @param program Character string indicating the BLAST program ("blastp", "blastx", or "blastn").
-#' @param database Character string indicating target database ("swissprot", "refseq_protein", "nr", "pdb", "nt").
+#' @param database Character string indicating target database (defaults to "nr_cluster_seq" for protein BLAST or "nt" for blastn; e.g., "nr_cluster_seq", "swissprot", "refseq_protein", "nr", "pdb", "nt", "core_nt", "refseq_representative_genomes").
 #' @param max_hits Maximum number of alignments to return (default 10).
 #' @param api_key Optional NCBI API key to increase rate limits to 10 req/s.
-#' @param poll_interval Seconds between status polling requests (default 6, recommended >= 5).
+#' @param poll_interval Seconds between status polling requests (default 15, enforced >= 10s per NCBI QBlast policy).
 #' @param max_poll_time Maximum seconds to wait before timing out (default 300).
 #' @param mock_fallback If TRUE, returns synthetic mock results on timeout or offline.
 #' @param progress_callback Optional callback function `f(msg, rid, elapsed, rtoe)` for live progress updates.
+#' @param tool Tool identifier sent to NCBI QBlast (default "pharos").
+#' @param email Contact email sent to NCBI QBlast (default "dalton@kutzen.org").
+#' @param megablast Logical; for \code{blastn}, use Megablast (default TRUE, matching NCBI web BLAST).
 #' @return A data.frame of BLAST hit alignments with columns:
 #'   \code{accession}, \code{title}, \code{evalue}, \code{bitscore},
 #'   \code{identity_pct}, and \code{query_coverage}.
@@ -22,24 +25,29 @@
 #' @importFrom DBI dbGetQuery dbExecute
 #' @importFrom pool poolWithTransaction
 #' @importFrom xml2 read_xml xml_find_all xml_find_first xml_text
-#' @importFrom httr POST GET content
+#' @importFrom httr POST GET content user_agent
 #' @export
 run_ncbi_blast <- function(sequence,
                            program = c("blastp", "blastx", "blastn"),
-                           database = c("swissprot", "refseq_protein", "nr", "pdb", "nt"),
+                           database = c("nr_cluster_seq", "swissprot", "refseq_protein", "nr", "pdb", "nt", "core_nt", "refseq_representative_genomes"),
                            max_hits = 10,
                            api_key = NULL,
-                           poll_interval = 6,
+                           poll_interval = 15,
                            max_poll_time = 300,
                            mock_fallback = FALSE,
-                           progress_callback = NULL) {
+                           progress_callback = NULL,
+                           tool = "pharos",
+                           email = "dalton@kutzen.org",
+                           megablast = TRUE) {
   program <- match.arg(program)
-  if (is.character(database) && length(database) > 1) {
+  if (missing(database) && program == "blastn") {
+    database <- "nt"
+  } else if (is.character(database) && length(database) > 1) {
     database <- database[1]
   }
   database <- as.character(database)
   max_hits <- as.integer(max_hits)
-  poll_interval <- max(5, as.numeric(poll_interval)) # Enforce NCBI >= 5s recommendation
+  poll_interval <- max(10, as.numeric(poll_interval)) # Enforce NCBI QBlast >= 10s between requests
   max_poll_time <- max(30, as.numeric(max_poll_time))
   if (is.null(api_key) || !nzchar(trimws(api_key))) {
     api_key <- Sys.getenv("NCBI_API_KEY", unset = "")
@@ -67,6 +75,7 @@ run_ncbi_blast <- function(sequence,
   }
 
   url <- "https://blast.ncbi.nlm.nih.gov/Blast.cgi"
+  ua <- httr::user_agent(sprintf("%s/0.1.0 (%s)", tool, email))
 
   put_body <- list(
     CMD = "Put",
@@ -74,8 +83,14 @@ run_ncbi_blast <- function(sequence,
     DATABASE = database,
     QUERY = clean_seq,
     HITLIST_SIZE = as.character(max_hits),
-    FORMAT_TYPE = "XML"
+    FORMAT_TYPE = "XML",
+    TOOL = tool,
+    EMAIL = email
   )
+  if (program == "blastn" && isTRUE(megablast)) {
+    put_body$MEGABLAST <- "on"
+    put_body$BLAST_PROGRAM <- "megaBlast"
+  }
   if (!is.null(api_key)) {
     put_body$API_KEY <- api_key
   }
@@ -86,7 +101,7 @@ run_ncbi_blast <- function(sequence,
 
   # Submit job via QBlast PUT
   put_res <- tryCatch({
-    httr::POST(url, body = put_body, encode = "form", httr::timeout(30))
+    httr::POST(url, body = put_body, encode = "form", ua, httr::timeout(30))
   }, error = function(e) {
     NULL
   })
@@ -121,8 +136,8 @@ run_ncbi_blast <- function(sequence,
     tryCatch(progress_callback(sprintf("Job submitted. RID: %s%s. Polling NCBI queue...", rid, rtoe_msg), rid, 0, rtoe), error = function(e) NULL)
   }
 
-  # Initial wait based on RTOE if available (respecting NCBI recommended wait)
-  initial_wait <- if (!is.null(rtoe) && rtoe > 0) min(rtoe, 15) else poll_interval
+  # Initial wait based on RTOE if available (respecting NCBI >= 10s rate limit)
+  initial_wait <- if (!is.null(rtoe) && !is.na(rtoe) && rtoe > 0) max(10, min(rtoe, 20)) else poll_interval
   Sys.sleep(initial_wait)
 
   # Poll loop
@@ -135,12 +150,14 @@ run_ncbi_blast <- function(sequence,
     query_params <- list(
       CMD = "Get",
       FORMAT_OBJECT = "SearchInfo",
-      RID = rid
+      RID = rid,
+      TOOL = tool,
+      EMAIL = email
     )
     if (!is.null(api_key)) query_params$API_KEY <- api_key
 
     stat_res <- tryCatch({
-      httr::GET(url, query = query_params, httr::timeout(20))
+      httr::GET(url, query = query_params, ua, httr::timeout(20))
     }, error = function(e) NULL)
 
     if (is.null(stat_res) || httr::status_code(stat_res) != 200) {
@@ -153,11 +170,11 @@ run_ncbi_blast <- function(sequence,
 
     stat_txt <- httr::content(stat_res, as = "text", encoding = "UTF-8")
 
-    if (grepl("Status=READY", stat_txt)) {
-      if (grepl("ThereAreHits=yes", stat_txt)) {
+    if (grepl("Status\\s*=\\s*READY", stat_txt)) {
+      if (grepl("ThereAreHits\\s*=\\s*yes", stat_txt)) {
         is_ready <- TRUE
         break
-      } else if (grepl("ThereAreHits=no", stat_txt)) {
+      } else if (grepl("ThereAreHits\\s*=\\s*no", stat_txt)) {
         # Search completed with 0 hits
         return(empty_result)
       } else {
@@ -165,11 +182,16 @@ run_ncbi_blast <- function(sequence,
         is_ready <- TRUE
         break
       }
-    } else if (grepl("Status=FAILED", stat_txt) || grepl("Status=UNKNOWN", stat_txt)) {
+    } else if (grepl("Status\\s*=\\s*(FAILED|UNKNOWN)", stat_txt)) {
       if (mock_fallback) {
         return(mock_blast_results(clean_seq, program = program, max_hits = max_hits))
       }
       stop("NCBI BLAST search status reported: FAILED or UNKNOWN for RID: ", rid)
+    } else if (!grepl("Status\\s*=\\s*WAITING", stat_txt)) {
+      if (mock_fallback) {
+        return(mock_blast_results(clean_seq, program = program, max_hits = max_hits))
+      }
+      stop("Unexpected response from NCBI QBlast while polling RID: ", rid)
     }
 
     if (is.function(progress_callback)) {
@@ -198,12 +220,14 @@ run_ncbi_blast <- function(sequence,
   get_params <- list(
     CMD = "Get",
     FORMAT_TYPE = "XML",
-    RID = rid
+    RID = rid,
+    TOOL = tool,
+    EMAIL = email
   )
   if (!is.null(api_key)) get_params$API_KEY <- api_key
 
   xml_res <- tryCatch({
-    httr::GET(url, query = get_params, httr::timeout(45))
+    httr::GET(url, query = get_params, ua, httr::timeout(45))
   }, error = function(e) NULL)
 
   if (is.null(xml_res) || httr::status_code(xml_res) != 200) {
@@ -254,7 +278,7 @@ parse_blast_xml <- function(xml_content, max_hits = 10) {
   hit_nodes <- xml2::xml_find_all(doc, ".//Hit")
   if (length(hit_nodes) == 0) return(empty_df)
 
-  hits_to_process <- head(hit_nodes, max_hits)
+  hits_to_process <- utils::head(hit_nodes, max_hits)
 
   parsed_rows <- lapply(hits_to_process, function(h) {
     acc_node <- xml2::xml_find_first(h, "./Hit_accession")
@@ -388,6 +412,11 @@ curate_feature_annotation <- function(pool,
 
   clean_locus <- trimws(locus_tag)
   clean_prod  <- trimws(chosen_product)
+  inferred_cat <- if (exists("infer_phrog_category", mode = "function")) {
+    infer_phrog_category(clean_prod)
+  } else {
+    "unknown function"
+  }
   if (!is.null(chosen_accession) && nzchar(trimws(chosen_accession))) {
     notes <- paste0(notes, " [Accession: ", trimws(chosen_accession), "]")
   }
@@ -399,7 +428,7 @@ curate_feature_annotation <- function(pool,
     # 1. Lookup feature_id for the locus_tag
     feat_row <- DBI::dbGetQuery(
       con,
-      "SELECT feature_id, phage_id FROM features WHERE locus_tag = ? LIMIT 1",
+      "SELECT feature_id, phage_id, start_pos, end_pos, strand FROM features WHERE locus_tag = ? LIMIT 1",
       params = list(clean_locus)
     )
 
@@ -408,6 +437,7 @@ curate_feature_annotation <- function(pool,
     }
 
     f_id <- feat_row$feature_id[1]
+    seed_initial_annotation_history(con, f_id)
 
     # 2. Reset existing primary flags for this feature to 0
     DBI::dbExecute(
@@ -428,19 +458,34 @@ curate_feature_annotation <- function(pool,
       DBI::dbExecute(
         con,
         "UPDATE annotations
-         SET product = ?, evalue = ?, bitscore = ?, is_primary = 1, notes = ?
+         SET product = ?, phrog_category = ?, evalue = ?, bitscore = ?, is_primary = 1, notes = ?
          WHERE annotation_id = ?",
-        params = list(clean_prod, eval_val, bit_val, notes, existing_curated$annotation_id[1])
+        params = list(clean_prod, inferred_cat, eval_val, bit_val, notes, existing_curated$annotation_id[1])
       )
     } else {
       # Insert new curated annotation row
       DBI::dbExecute(
         con,
-        "INSERT INTO annotations (feature_id, tool_source, product, evalue, bitscore, is_primary, notes)
-         VALUES (?, 'curated', ?, ?, ?, 1, ?)",
-        params = list(f_id, clean_prod, eval_val, bit_val, notes)
+        "INSERT INTO annotations (feature_id, tool_source, product, phrog_category, evalue, bitscore, is_primary, notes)
+         VALUES (?, 'curated', ?, ?, ?, ?, 1, ?)",
+        params = list(f_id, clean_prod, inferred_cat, eval_val, bit_val, notes)
       )
     }
+
+    record_annotation_history(
+      con,
+      feature_id = f_id,
+      action_type = "curated",
+      tool_source = "curated",
+      product = clean_prod,
+      phrog_category = inferred_cat,
+      evalue = eval_val,
+      bitscore = bit_val,
+      start_pos = feat_row$start_pos[1],
+      end_pos = feat_row$end_pos[1],
+      strand = feat_row$strand[1],
+      notes = notes
+    )
   })
 
   invisible(TRUE)
@@ -490,6 +535,8 @@ curate_feature_start <- function(pool,
     old_st <- feat_row$start_pos[1]
     old_en <- feat_row$end_pos[1]
 
+    seed_initial_annotation_history(con, f_id)
+
     # Update features table
     if (!is.null(new_nt_seq) && nzchar(trimws(new_nt_seq))) {
       DBI::dbExecute(
@@ -511,6 +558,32 @@ curate_feature_start <- function(pool,
       con,
       "UPDATE annotations SET notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes || ' | ' || ? END WHERE feature_id = ? AND is_primary = 1",
       params = list(audit_msg, audit_msg, f_id)
+    )
+
+    prim_ann <- DBI::dbGetQuery(
+      con,
+      "SELECT tool_source, product, phrog_id, phrog_category, evalue, bitscore
+       FROM annotations
+       WHERE feature_id = ?
+       ORDER BY is_primary DESC, annotation_id ASC
+       LIMIT 1",
+      params = list(f_id)
+    )
+
+    record_annotation_history(
+      con,
+      feature_id = f_id,
+      action_type = "alt_start",
+      tool_source = if (nrow(prim_ann) > 0) prim_ann$tool_source[1] else "curated",
+      product = if (nrow(prim_ann) > 0) prim_ann$product[1] else "hypothetical protein",
+      phrog_id = if (nrow(prim_ann) > 0) prim_ann$phrog_id[1] else NA_character_,
+      phrog_category = if (nrow(prim_ann) > 0) prim_ann$phrog_category[1] else NA_character_,
+      evalue = if (nrow(prim_ann) > 0) prim_ann$evalue[1] else NA_real_,
+      bitscore = if (nrow(prim_ann) > 0) prim_ann$bitscore[1] else NA_real_,
+      start_pos = new_st,
+      end_pos = new_en,
+      strand = feat_row$strand[1],
+      notes = audit_msg
     )
   })
 
