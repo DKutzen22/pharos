@@ -18,17 +18,29 @@
 
 Requires **R (>= 4.2.0)**.
 
+### Quick Installer (Installs R, Dependencies, Shortcuts & Launches)
+
+- **macOS / Linux:**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/DKutzen22/pharos/main/scripts/install_pharos.sh | bash
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/DKutzen22/pharos/main/scripts/install_pharos.ps1 | iex
+  ```
+
+### R Package / Docker
+
 ```r
 # Install pak if needed: install.packages("pak")
-pak::pak("DKutzen22/pharos")
+pak::pak("DKutzen22/pharos@*release")
 ```
 
-Or install from a local clone:
+Or run via Docker (persisting the SQLite database in `/data`):
 
 ```bash
-git clone https://github.com/DKutzen22/pharos.git
-cd pharos
-R CMD INSTALL .
+docker build -t pharos .
+docker run -p 3838:3838 -v pharos_data:/data pharos
 ```
 
 ## Usage
