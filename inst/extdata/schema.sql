@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS phages (
     run_id              TEXT,                                 -- Optional FK to phantom_runs
     accession           TEXT,                                 -- INSDC / GenBank accession if present
     organism            TEXT NOT NULL DEFAULT 'Bacteriophage',
+    host                TEXT,                                 -- Bacterial host genus/species
     length_bp           INTEGER NOT NULL CHECK(length_bp > 0),
     gc_content          REAL NOT NULL CHECK(gc_content >= 0.0 AND gc_content <= 1.0),
     topology            TEXT NOT NULL DEFAULT 'unknown' CHECK(topology IN ('linear', 'circular', 'unknown')),
@@ -173,3 +174,29 @@ CREATE TABLE IF NOT EXISTS gene_predictions (
 CREATE INDEX IF NOT EXISTS idx_gene_predictions_phage ON gene_predictions(phage_id);
 CREATE INDEX IF NOT EXISTS idx_gene_predictions_coords ON gene_predictions(phage_id, start_pos, end_pos);
 CREATE INDEX IF NOT EXISTS idx_gene_predictions_caller ON gene_predictions(phage_id, caller);
+
+-- ----------------------------------------------------------------------------
+-- 9. Annotation History: Per-gene audit log & rewind snapshots
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS annotation_history (
+    history_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    feature_id          INTEGER NOT NULL,
+    phage_id            TEXT NOT NULL,
+    locus_tag           TEXT NOT NULL,
+    action_type         TEXT NOT NULL CHECK(action_type IN ('initial', 'curated', 'alt_start', 'phantom_merge', 'custom_gene', 'rewind')),
+    tool_source         TEXT NOT NULL,
+    product             TEXT NOT NULL,
+    phrog_id            TEXT,
+    phrog_category      TEXT,
+    evalue              REAL,
+    bitscore            REAL,
+    start_pos           INTEGER,
+    end_pos             INTEGER,
+    strand              INTEGER,
+    notes               TEXT,
+    created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (feature_id) REFERENCES features(feature_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_annot_history_feature ON annotation_history(feature_id, history_id DESC);
+CREATE INDEX IF NOT EXISTS idx_annot_history_phage ON annotation_history(phage_id, locus_tag);
