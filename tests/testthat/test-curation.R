@@ -392,7 +392,7 @@ testthat::test_that("update_phage_metadata blocks NCBI phages and updates non-NC
   ncbi_df <- data.frame(
     phage_id = "ncbi_p", accession = "NC_001", organism = "NCBI",
     length_bp = 500L, gc_content = 0.50, topology = "linear",
-    source_type = "ncbi", stringsAsFactors = FALSE
+    source_type = "ncbi_entrez", stringsAsFactors = FALSE
   )
   gbk_df <- data.frame(
     phage_id = "gbk_p", accession = "GBK01", organism = "Local",

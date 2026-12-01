@@ -3,12 +3,25 @@ library(pharos)
 
 test_that("start_phantom_job creates valid job structure and staging", {
   tmp_fasta <- tempfile(fileext = ".fasta")
+  tmp_root <- tempfile("mock_phantom_")
+  tmp_out <- tempfile("mock_runs_")
+  dir.create(tmp_root, recursive = TRUE)
+  dir.create(tmp_out, recursive = TRUE)
+  on.exit(unlink(c(tmp_fasta, tmp_root, tmp_out), recursive = TRUE), add = TRUE)
   writeLines(c(">test_phage_01", "ATGCGATCGATCGATC"), tmp_fasta)
+
+  testthat::local_mocked_bindings(
+    detect_phantom_installation = function(...) {
+      list(installed = TRUE, executable = "echo", phantom_root = tmp_root, reason = NULL)
+    },
+    .package = "pharos"
+  )
 
   job <- start_phantom_job(
     isolate_id = "test_phage_01",
     input_file_path = tmp_fasta,
-    phantom_root = here::here("..", "phantom"),
+    phantom_root = tmp_root,
+    output_root = tmp_out,
     cores = 2,
     executor = "local",
     program = "pharokka"
@@ -17,13 +30,7 @@ test_that("start_phantom_job creates valid job structure and staging", {
   expect_true(is.list(job))
   expect_equal(job$isolate_id, "test_phage_01")
   expect_true(file.exists(file.path(job$run_dir, paste0(job$isolate_id, ".fasta"))))
-
-  unlink(tmp_fasta)
-  # Clean up staged test file and run directory
-  if (!is.null(job$staged_fasta) && file.exists(job$staged_fasta)) unlink(job$staged_fasta)
-  if (!is.null(job$run_dir) && dir.exists(job$run_dir)) unlink(job$run_dir, recursive = TRUE)
-  staged_legacy <- file.path(job$phantom_root, "Input", "test_phage_01.fasta")
-  if (file.exists(staged_legacy)) unlink(staged_legacy)
+  expect_true(file.exists(file.path(job$run_dir, "pharos_job.json")))
 })
 
 test_that("detect_pipeline_milestone parses milestone logs correctly", {
