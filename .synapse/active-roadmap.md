@@ -27,12 +27,30 @@
   - WCAG AA color contrast compliance for badges and clear keyboard focus rings.
 
 ## Future Milestones: Comprehensive Protein Inspector, Curation & Export
-- [ ] Dedicated Protein Inspector View:
+- [x] Dedicated Protein Inspector View:
   - Multi-source annotation comparison displaying separate calls from all ingested tools (Pharokka, Phold, Phynteny).
   - 3D biomolecular structure visualization and safety flag triage (AMR, VFDB virulence, DefenseFinder).
-- [ ] In-App NCBI BLAST & Functional Annotation Curation:
-  - Integrated NCBI BLAST sequence search executed directly within Pharos.
+- [x] In-App NCBI BLAST & Functional Annotation Curation:
+  - Integrated NCBI BLAST sequence search (`nr_cluster_seq` / `nt`) executed directly within Pharos.
   - Interactive curation tool allowing researchers to save a chosen BLAST search hit as the canonical final functional annotation.
-- [ ] Hierarchical GenBank (.gbk) Export Engine:
-  - Export curated and automated annotations into standard GenBank format.
-  - Evidence prioritization logic: user-selected BLAST annotations strictly override all automated calls; remaining uncurated features prioritize strongest tool confidence scores.
+- [x] Hierarchical GenBank (.gbk) Export Engine & Import Prioritization:
+  - Export curated and automated annotations into standard GenBank format (`select_hierarchical_annotation()`).
+  - Matching 4-tier evidence prioritization applied during PHANTOM import (`assign_primary_annotations()`).
+
+## Next: Feature Inspection Flags Tab & Non-PHANTOM Pipeline Handoff
+- [x] Conditional **Flags** tab in Feature Inspection (`R/mod_browser.R`), visible only when the selected feature has >= 1 flag:
+  - Biosafety alerts (`amr`, `virulence`, `toxin`, `integrase`, `defense_system`).
+  - Alternative start codon candidates that would extend the gene longer than the current call.
+  - Annotation disagreements across `pharokka` (sequence), `phold` (structure), and `phynteny` (synteny), excluding `curated` and GenBank import calls.
+  - Rename the features table **Biosafety Alert** column and the phage catalog **Safety Alerts** column (`R/mod_browser.R`) to **Flags**, summarizing all feature flags and connecting/navigating to the **Flags** tab.
+- [x] **Run PHANTOM** button for phages whose source is not `phantom`, navigating to and pre-populating the Pipeline Runner page for that phage, with **merge/enrich in-place** re-ingestion (`R/db_io.R`):
+  - Update `phages` metadata (`source_type = 'phantom'`, `run_id`, CheckV metrics, and `topology` if previously `'unknown'`).
+  - Match incoming features by `(start_pos, end_pos, strand)` (or `locus_tag`), preserving existing `curated` annotations (`is_primary = 1`) and non-overlapping custom genes while attaching Pharokka/Phold/Phynteny calls and refreshing `safety_flags`, `gc_tracks`, and `gene_predictions`.
+- [x] Editable `accession`, `phage_id`, and `topology` (`circular`/`linear`/`unknown`) for phages not imported from NCBI, plus editable `host` (with `/host`, `/lab_host`, and organism inference on GenBank/NCBI imports).
+- [x] Add custom genes/features to a phage (coordinates or sequence) with validation (unique `locus_tag` non-colliding with PHANTOM tags, valid coordinates/strand, `transl_table = 11` `aa_seq` translation) and run NCBI BLAST + curation directly on them.
+- [x] Per-gene **Annotation History** in Feature Inspection (`annotation_history` table in `inst/extdata/schema.sql` + `R/db_io.R` + `R/mod_browser.R`): record timestamped snapshots for curations, alt-start edits, and **Run PHANTOM** merge/enrich re-ingestion (appending on top of prior history), with one-click rewind to any previous annotation.
+- [x] **3D Structure Viewer** improvements (`R/structure_resolver.R`, `R/mod_browser.R`):
+  - Pass `phantom_dir` from `phages`/`phantom_runs` to `resolve_feature_structure()` and fix missing `action-button` class on the mounted **Reload** and **Retry Structure Search** buttons.
+  - Resolve Phold's matched structural hit ID directly when available.
+  - Add `.pdb`/`.cif` download button, pLDDT confidence legend/mean score, explicit `> 400 aa` ESMFold skip notice, homolog (RCSB PDB) vs. de novo (ESMFold) model selector, and `shiny::addResourcePath()` serving for cached structures.
+  - Match viewer `idle`/`loading`/`not_found` dialog theming to Pharos's light `#f8fafc` surfaces and high-contrast slate typography, with light/dark Mol* canvas `bgColor` option.
