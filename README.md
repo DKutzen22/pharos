@@ -1,4 +1,4 @@
-# Pharos <img src="inst/app/www/logo.png" align="right" height="120" alt="Pharos Logo" onerror="this.style.display='none'"/>
+# Pharos <img src="inst/app/www/logo.png" align="right" height="200" alt="Pharos Logo" onerror="this.style.display='none'"/>
 
 <!-- badges: start -->
 [![R-CMD-check](https://github.com/DKutzen22/pharos/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/DKutzen22/pharos/actions/workflows/R-CMD-check.yaml)
