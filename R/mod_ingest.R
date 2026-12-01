@@ -625,7 +625,21 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
           program = input$pipeline_program
         )
       }, error = function(e) {
-        status_msg(list(type = "danger", text = paste0("Failed to launch PHANTOM: ", e$message)))
+        if (inherits(e, "phantom_not_installed") || grepl("PHANTOM is not installed", e$message, fixed = TRUE)) {
+          status_msg(list(type = "danger", text = e$message))
+          shiny::showModal(shiny::modalDialog(
+            title = "PHANTOM Pipeline Not Installed",
+            shiny::p(class = "mb-2", e$message),
+            shiny::p(class = "text-muted fs-7 mb-0", "Would you like Pharos to download and install the latest PHANTOM release from GitHub now?"),
+            footer = shiny::tagList(
+              shiny::modalButton("Cancel"),
+              shiny::actionButton(session$ns("btn_install_phantom"), "Install Latest PHANTOM", class = "btn-primary", icon = shiny::icon("download"))
+            ),
+            easyClose = TRUE
+          ))
+        } else {
+          status_msg(list(type = "danger", text = paste0("Failed to launch PHANTOM: ", e$message)))
+        }
         NULL
       })
 
@@ -637,6 +651,26 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
         ))
       }
     })
+
+    # Install latest PHANTOM release from GitHub on user confirmation
+    shiny::observeEvent(input$btn_install_phantom, {
+      shiny::withProgress(message = "Downloading & installing latest PHANTOM release...", value = 0.3, {
+        res <- tryCatch({
+          install_phantom_from_github()
+        }, error = function(e) {
+          shiny::showNotification(paste("PHANTOM installation failed:", e$message), type = "error", session = session)
+          NULL
+        })
+        if (!is.null(res) && isTRUE(res$installed)) {
+          shiny::removeModal()
+          status_msg(list(
+            type = "success",
+            text = sprintf("Installed PHANTOM (%s) to %s. Click 'Launch Pipeline' to start your run.", res$version, res$install_dir)
+          ))
+          shiny::showNotification(sprintf("PHANTOM (%s) installed!", res$version), type = "message", session = session)
+        }
+      })
+    }, ignoreInit = TRUE)
 
     # Cancel active detached PHANTOM Job
     shiny::observeEvent(input$btn_cancel_pipeline, {

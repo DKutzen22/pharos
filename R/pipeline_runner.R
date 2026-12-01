@@ -16,6 +16,151 @@
 #' @param program Target pipeline tool: 'all', 'phold_phynteny', 'pharokka', 'phold', or 'phynteny'.
 #' @return Job handle object with active process.
 #' @export
+#' Detect Local PHANTOM Installation
+#'
+#' @param phantom_root Optional explicit PHANTOM repository root path.
+#' @return A list with \code{installed} (logical), \code{executable},
+#'   \code{phantom_root}, and \code{reason}.
+#' @export
+detect_phantom_installation <- function(phantom_root = NULL) {
+  cli_path <- Sys.which("phantom")
+  conda_phantom <- file.path(Sys.getenv("HOME"), "miniconda3", "envs", "snakemake", "bin", "phantom")
+  miniforge_phantom <- file.path(Sys.getenv("HOME"), "miniforge3", "envs", "snakemake", "bin", "phantom")
+
+  candidates <- c(
+    if (!is.null(phantom_root) && nzchar(trimws(phantom_root))) trimws(phantom_root) else character(0),
+    file.path(Sys.getenv("HOME"), "projects", "phage", "phantom"),
+    here::here("..", "phantom"),
+    here::here("phantom"),
+    file.path(tools::R_user_dir("pharos", which = "data"), "phantom")
+  )
+  found_roots <- candidates[dir.exists(candidates)]
+  resolved_root <- if (length(found_roots) > 0) normalizePath(found_roots[1], mustWork = TRUE) else NULL
+
+  has_cli <- nzchar(cli_path) || file.exists(conda_phantom) || file.exists(miniforge_phantom)
+  has_root <- !is.null(resolved_root) && (
+    file.exists(file.path(resolved_root, "workflow", "Snakefile")) ||
+    dir.exists(file.path(resolved_root, "phantom"))
+  )
+
+  exec_path <- if (nzchar(cli_path)) {
+    cli_path
+  } else if (file.exists(conda_phantom)) {
+    conda_phantom
+  } else if (file.exists(miniforge_phantom)) {
+    miniforge_phantom
+  } else {
+    Sys.which("python3")
+  }
+
+  if (!has_cli && !has_root) {
+    return(list(
+      installed = FALSE,
+      executable = NULL,
+      phantom_root = NULL,
+      reason = "PHANTOM is not installed (no 'phantom' executable or PHANTOM workflow directory found)."
+    ))
+  }
+
+  if (!has_cli && has_root) {
+    py_exec <- Sys.which("python3")
+    if (!nzchar(py_exec)) py_exec <- Sys.which("python")
+    if (!nzchar(py_exec)) {
+      return(list(
+        installed = FALSE,
+        executable = NULL,
+        phantom_root = resolved_root,
+        reason = "PHANTOM directory found, but Python 3 is not installed on PATH."
+      ))
+    }
+    mod_ok <- tryCatch({
+      rc <- suppressWarnings(system2(py_exec, c("-c", shQuote("import phantom")), stdout = FALSE, stderr = FALSE))
+      identical(as.integer(rc), 0L)
+    }, error = function(e) FALSE)
+    if (!isTRUE(mod_ok)) {
+      return(list(
+        installed = FALSE,
+        executable = NULL,
+        phantom_root = resolved_root,
+        reason = "PHANTOM is not installed in the active Python environment ('import phantom' failed)."
+      ))
+    }
+    exec_path <- py_exec
+  }
+
+  list(
+    installed = TRUE,
+    executable = exec_path,
+    phantom_root = resolved_root,
+    reason = NULL
+  )
+}
+
+#' Install PHANTOM from the Latest GitHub Release
+#'
+#' @param repo GitHub repository slug (default: \code{"DKutzen22/phantom"}).
+#' @param install_dir Target installation directory (defaults to
+#'   \code{file.path(tools::R_user_dir("pharos", "data"), "phantom")}).
+#' @return A list with \code{installed}, \code{install_dir}, and \code{version}.
+#' @export
+install_phantom_from_github <- function(repo = "DKutzen22/phantom", install_dir = NULL) {
+  target_dir <- if (!is.null(install_dir) && nzchar(trimws(install_dir))) {
+    trimws(install_dir)
+  } else {
+    file.path(tools::R_user_dir("pharos", which = "data"), "phantom")
+  }
+  if (!dir.exists(dirname(target_dir))) dir.create(dirname(target_dir), recursive = TRUE)
+
+  rel_url <- sprintf("https://api.github.com/repos/%s/releases/latest", repo)
+  res <- tryCatch(
+    httr::GET(rel_url, httr::user_agent("pharos-phantom-installer"), httr::timeout(10)),
+    error = function(e) NULL
+  )
+
+  tarball_url <- sprintf("https://github.com/%s/archive/refs/heads/main.tar.gz", repo)
+  ver_label <- "main"
+  if (!is.null(res) && httr::status_code(res) == 200) {
+    body <- tryCatch(jsonlite::fromJSON(httr::content(res, as = "text", encoding = "UTF-8")), error = function(e) NULL)
+    if (!is.null(body) && !is.null(body$tarball_url) && nzchar(body$tarball_url)) {
+      tarball_url <- as.character(body$tarball_url[1])
+      if (!is.null(body$tag_name)) ver_label <- as.character(body$tag_name[1])
+    }
+  }
+
+  tmp_tar <- tempfile(fileext = ".tar.gz")
+  tmp_ext <- tempfile("phantom_extract_")
+  on.exit(unlink(c(tmp_tar, tmp_ext), recursive = TRUE), add = TRUE)
+
+  dl_res <- httr::GET(tarball_url, httr::user_agent("pharos-phantom-installer"), httr::write_disk(tmp_tar, overwrite = TRUE), httr::timeout(60))
+  if (httr::status_code(dl_res) != 200) {
+    stop("Failed to download PHANTOM release archive (HTTP ", httr::status_code(dl_res), ").")
+  }
+
+  dir.create(tmp_ext, recursive = TRUE)
+  utils::untar(tmp_tar, exdir = tmp_ext)
+  extracted <- list.dirs(tmp_ext, full.names = TRUE, recursive = FALSE)
+  if (length(extracted) == 0) {
+    stop("Downloaded PHANTOM archive was empty.")
+  }
+
+  if (dir.exists(target_dir)) unlink(target_dir, recursive = TRUE)
+  dir.create(target_dir, recursive = TRUE)
+  src_items <- list.files(extracted[1], full.names = TRUE, all.files = TRUE, no.. = TRUE)
+  file.copy(src_items, target_dir, recursive = TRUE)
+
+  py_exec <- Sys.which("python3")
+  if (!nzchar(py_exec)) py_exec <- Sys.which("python")
+  if (nzchar(py_exec) && (file.exists(file.path(target_dir, "pyproject.toml")) || file.exists(file.path(target_dir, "setup.py")))) {
+    suppressWarnings(system2(py_exec, c("-m", "pip", "install", "--user", "-e", target_dir), stdout = FALSE, stderr = FALSE))
+  }
+
+  list(
+    installed = TRUE,
+    install_dir = target_dir,
+    version = ver_label
+  )
+}
+
 start_phantom_job <- function(isolate_id,
                               input_file_path,
                               phantom_root = NULL,
@@ -30,15 +175,18 @@ start_phantom_job <- function(isolate_id,
   clean_id <- gsub("[^A-Za-z0-9_-]", "_", isolate_id)
   if (!nzchar(clean_id)) clean_id <- paste0("phage_", format(Sys.time(), "%Y%m%d_%H%M%S"))
 
+  # 0. Verify PHANTOM is installed before creating run directories or staging files
+  det <- detect_phantom_installation(phantom_root)
+  if (!isTRUE(det$installed)) {
+    stop(structure(
+      list(message = det$reason),
+      class = c("phantom_not_installed", "error", "condition")
+    ))
+  }
+
   # 1. Resolve PHANTOM root directory
   if (is.null(phantom_root) || phantom_root == "") {
-    candidates <- c(
-      file.path(Sys.getenv("HOME"), "projects", "phage", "phantom"),
-      here::here("..", "phantom"),
-      here::here("phantom")
-    )
-    found <- candidates[dir.exists(candidates)]
-    phantom_root <- if (length(found) > 0) normalizePath(found[1], mustWork = TRUE) else candidates[1]
+    phantom_root <- if (!is.null(det$phantom_root)) det$phantom_root else file.path(Sys.getenv("HOME"), "projects", "phage", "phantom")
   }
 
   # 2. Resolve run directory
