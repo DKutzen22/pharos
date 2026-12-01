@@ -139,10 +139,6 @@ mod_genome_viz_ui <- function(id) {
             )
           )
         )
-      ),
-      shiny::div(
-        class = "d-flex align-items-center gap-2",
-        shiny::tags$small(class = "text-muted fs-8 fw-semibold", "STATUS: SYNCHRONIZED")
       )
     ),
 

@@ -107,32 +107,34 @@ mod_comparative_server <- function(id, pool) {
       selected <- input$phage_picker
       if (length(selected) == 0) return(NULL)
 
-      if (input$comp_view == "heatmap") {
+      mode <- input$comp_view
+      data <- if (mode == "heatmap") {
         build_phrog_cluster_matrix(pool, selected)
       } else {
         query_features_multi(pool, selected)
       }
+      list(mode = mode, data = data)
     })
 
     output$comparative_plot <- shiny::renderPlot({
-      data <- comp_plot_data()
-      if (is.null(data)) {
+      res <- comp_plot_data()
+      if (is.null(res)) {
         return(ggplot2::ggplot() +
           ggplot2::annotate(
             "text",
             x = 0.5,
             y = 0.5,
-            label = "Select 2 or more phage isolates in the sidebar and click 'Run Comparison'.",
+            label = "Select 2 or more phage isolates in the sidebar and click 'Generate Comparison'.",
             color = "#64748b",
             size = 4.5
           ) +
           ggplot2::theme_void())
       }
 
-      if (input$comp_view == "heatmap") {
-        plot_cluster_heatmap(data)
+      if (res$mode == "heatmap") {
+        plot_cluster_heatmap(res$data)
       } else {
-        plot_synteny_alignment(data)
+        plot_synteny_alignment(res$data)
       }
     })
   })
