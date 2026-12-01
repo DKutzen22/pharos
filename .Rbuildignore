@@ -6,3 +6,5 @@
 ^Dockerfile$
 ^app\.R$
 ^scripts$
+^LICENSE$
+^CITATION\.cff$

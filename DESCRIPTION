@@ -1,8 +1,10 @@
 Package: pharos
 Title: Interactive Phage Browser, Visualization Hub, and PHANTOM UI
 Version: 0.1.0
-Authors@R: 
-    person("Dalton", "Kutzen", , "dalton@kutzen.org", role = c("aut", "cre"))
+Authors@R: c(
+    person("Dalton", "Kutzen", , "dalton@kutzen.org", role = c("aut", "cre")),
+    person("Lydia", "Borg", role = "aut")
+  )
 Description: An R Shiny interactive browser, visualization hub, and SQLite
     database frontend designed to serve as the user interface for the PHANTOM
     phage genome annotation and comparative genomics pipeline.
