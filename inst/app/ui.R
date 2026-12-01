@@ -50,8 +50,8 @@ ui <- bslib::page_navbar(
       rel = "stylesheet",
       href = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
     ),
-    shiny::tags$link(rel = "stylesheet", type = "text/css", href = "custom.css?v=1.2.0"),
-    shiny::tags$link(rel = "stylesheet", type = "text/css", href = "pharos.css?v=1.2.0"),
+    shiny::tags$link(rel = "stylesheet", type = "text/css", href = "custom.css?v=1.3.0"),
+    shiny::tags$link(rel = "stylesheet", type = "text/css", href = "pharos.css?v=1.3.1"),
     # PDBe Mol* 3D Macromolecular Viewer CSS and JS
     shiny::tags$link(
       rel = "stylesheet",
@@ -105,6 +105,32 @@ ui <- bslib::page_navbar(
     shiny::tags$div(
       class = "workbench-page-fillable",
       mod_export_ui("export_ui")
+    )
+  ),
+
+  bslib::nav_spacer(),
+
+  bslib::nav_item(
+    shiny::actionLink(
+      inputId = "btn_check_update",
+      label = shiny::tags$span(
+        class = "d-inline-flex align-items-center gap-1 fs-8 fw-semibold text-secondary",
+        shiny::icon("sync-alt"),
+        "Updates"
+      ),
+      class = "nav-link"
+    )
+  ),
+
+  bslib::nav_item(
+    shiny::actionLink(
+      inputId = "btn_quit_app",
+      label = shiny::tags$span(
+        class = "d-inline-flex align-items-center gap-1 fs-8 fw-semibold text-danger",
+        shiny::icon("power-off"),
+        "Quit"
+      ),
+      class = "nav-link"
     )
   )
 )

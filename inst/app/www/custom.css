@@ -1126,19 +1126,18 @@ table.table tr.table-primary-subtle>*:first-child {
 
 /* 11. Code & Monospace Sequence Inspector */
 .seq-inspector-card {
-  background-color: #0f172a;
-  border: 1px solid #1e293b;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: var(--radius-lg);
   padding: 1.25rem;
-  color: #f8fafc;
+  color: #0f172a;
   font-family: var(--font-mono);
   font-size: 0.8125rem;
   line-height: 1.6;
   max-height: 240px;
   overflow-y: auto;
   word-break: break-all;
-  white-space: pre-wrap;
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.3);
+  white-space: normal;
 }
 
 .seq-header {
@@ -1147,9 +1146,16 @@ table.table tr.table-primary-subtle>*:first-child {
   align-items: center;
   margin-bottom: 0.5rem;
   padding-bottom: 0.5rem;
-  border-bottom: 1px solid #1e293b;
+  border-bottom: 1px solid #e2e8f0;
   font-size: 0.75rem;
-  color: #94a3b8;
+  font-weight: 600;
+  color: #475569;
+}
+
+.seq-body {
+  white-space: normal;
+  word-break: break-all;
+  color: #0f172a;
 }
 
 /* 12. Alert Banners */

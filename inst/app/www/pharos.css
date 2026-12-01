@@ -1118,18 +1118,18 @@ table.table tr.table-primary-subtle>*:first-child {
 
 /* Sequence Inspector Card */
 .seq-inspector-card {
-  background-color: #0f172a;
-  border: 1px solid #1e293b;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: var(--radius-sm);
   padding: 10px 12px;
-  color: #f8fafc;
+  color: #0f172a;
   font-family: 'JetBrains Mono', monospace;
   font-size: 11.5px;
   line-height: 1.5;
   max-height: 220px;
   overflow-y: auto;
   word-break: break-all;
-  white-space: pre-wrap;
+  white-space: normal;
 }
 
 .seq-header {
@@ -1138,7 +1138,28 @@ table.table tr.table-primary-subtle>*:first-child {
   align-items: center;
   margin-bottom: 6px;
   padding-bottom: 6px;
-  border-bottom: 1px solid #1e293b;
+  border-bottom: 1px solid #e2e8f0;
   font-size: 11px;
-  color: #94a3b8;
+  font-weight: 600;
+  color: #475569;
+}
+
+.seq-body {
+  white-space: normal;
+  word-break: break-all;
+  color: #0f172a;
+}
+
+.gosling-context-fit,
+.gosling-context-fit .shiny-gosling,
+.gosling-context-fit .gosling-component {
+  width: 100% !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+}
+
+.gosling-context-fit canvas,
+.gosling-context-fit svg {
+  max-width: 100% !important;
+  height: auto !important;
 }

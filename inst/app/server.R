@@ -1,7 +1,12 @@
 # Pharos Master Server Definition
 # Coordinates module servers, database connection lifecycle, and two-way URL bookmarking
 
+.pharos_session_state <- new.env(parent = emptyenv())
+.pharos_session_state$active_count <- 0L
+
 server <- function(input, output, session) {
+  .pharos_session_state$active_count <- .pharos_session_state$active_count + 1L
+
   # Share root session so child modules can invoke bslib::nav_select on the root navbar
   session$userData$root_session <- session
 
@@ -61,8 +66,11 @@ server <- function(input, output, session) {
   # Reactive container for locus focus
   url_locus_reactive <- shiny::reactiveVal(if (!is.null(initial_locus) && nzchar(initial_locus)) initial_locus else NULL)
 
+  # Reactive container for pre-populating PHANTOM Pipeline Runner from Phage Catalog
+  pipeline_prep <- shiny::reactiveVal(NULL)
+
   # 1. Ingestion module (returns invalidation trigger)
-  refresh_trigger <- mod_ingest_server("ingest_ui", pool = pool)
+  refresh_trigger <- mod_ingest_server("ingest_ui", pool = pool, pipeline_prep = pipeline_prep)
 
   # 2. Browser module (returns selected phage, features reactive, selected locus, nav trigger, and navigate_to)
   browser_state <- mod_browser_server(
@@ -70,7 +78,8 @@ server <- function(input, output, session) {
     pool = pool,
     refresh_trigger = refresh_trigger,
     selected_phage_id_init = initial_phage,
-    selected_locus_tag_init = initial_locus
+    selected_locus_tag_init = initial_locus,
+    pipeline_prep = pipeline_prep
   )
 
   # 3. Genome Visualizer (reacts to selected phage and synchronizes locus tag)
@@ -158,6 +167,87 @@ server <- function(input, output, session) {
         last_query_str(query_str)
         shiny::updateQueryString(query_str, mode = "replace", session = session)
       }
+    }
+  })
+
+  # --- In-App GitHub Release Update Checker ---
+  shiny::observeEvent(input$btn_check_update, {
+    info <- shiny::withProgress(message = "Checking GitHub for updates...", value = 0.5, {
+      check_pharos_update()
+    })
+
+    body_ui <- if (!is.null(info$error)) {
+      shiny::div(
+        shiny::p(class = "mb-1", sprintf("Installed version: v%s", info$current_version)),
+        shiny::div(class = "alert alert-warning mb-0 fs-7", info$error)
+      )
+    } else if (isTRUE(info$update_available)) {
+      shiny::div(
+        shiny::div(
+          class = "alert alert-info fs-7",
+          shiny::tags$strong(sprintf("Update available: v%s", info$latest_version)),
+          sprintf(" (currently v%s)", info$current_version)
+        ),
+        if (nzchar(info$release_notes)) {
+          shiny::tags$pre(class = "p-2 bg-light border rounded fs-8", style = "max-height: 180px; overflow-y: auto; white-space: pre-wrap;", info$release_notes)
+        }
+      )
+    } else {
+      shiny::div(
+        class = "alert alert-success mb-0 fs-7",
+        shiny::icon("check-circle"),
+        sprintf(" Pharos is up to date (v%s).", info$current_version)
+      )
+    }
+
+    shiny::showModal(shiny::modalDialog(
+      title = "Pharos Updates",
+      body_ui,
+      footer = shiny::tagList(
+        shiny::tags$a(href = info$release_url, target = "_blank", class = "btn btn-outline-secondary", "View on GitHub"),
+        if (isTRUE(info$update_available)) {
+          shiny::actionButton("btn_install_update", "Install Update", class = "btn-primary", icon = shiny::icon("download"))
+        },
+        shiny::modalButton("Close")
+      ),
+      easyClose = TRUE
+    ))
+  })
+
+  shiny::observeEvent(input$btn_install_update, {
+    shiny::withProgress(message = "Installing latest Pharos release from GitHub...", value = 0.3, {
+      res <- tryCatch({
+        update_pharos()
+      }, error = function(e) {
+        shiny::showNotification(paste("Update failed:", e$message), type = "error", session = session)
+        NULL
+      })
+      if (!is.null(res)) {
+        shiny::removeModal()
+        if (identical(res$status, "scheduled")) {
+          shiny::showNotification("Update scheduled! Closing Pharos so Windows can replace loaded package files...", type = "message", duration = 4, session = session)
+          shiny::stopApp()
+        } else {
+          shiny::showNotification("Pharos updated! Restart the app to load the new version.", type = "message", duration = 8, session = session)
+        }
+      }
+    })
+  })
+
+  # --- Explicit Quit Button & Auto-Stop on Last Session Close ---
+  shiny::observeEvent(input$btn_quit_app, {
+    shiny::showNotification("Shutting down Pharos server. You may close this tab.", type = "message", duration = 3, session = session)
+    shiny::stopApp()
+  })
+
+  session$onSessionEnded(function() {
+    .pharos_session_state$active_count <- max(0L, .pharos_session_state$active_count - 1L)
+    if (Sys.getenv("PHAROS_NO_AUTO_STOP", unset = "") != "1" && requireNamespace("later", quietly = TRUE)) {
+      later::later(function() {
+        if (.pharos_session_state$active_count <= 0L) {
+          tryCatch(shiny::stopApp(), error = function(e) NULL)
+        }
+      }, delay = 3)
     }
   })
 }
