@@ -50,3 +50,25 @@ test_that("detect_pipeline_milestone parses milestone logs correctly", {
   m_phynteny <- detect_pipeline_milestone(logs_phynteny)
   expect_equal(m_phynteny$stage, "Running Phynteny")
 })
+
+test_that("win_to_wsl_path converts Windows drive paths cleanly", {
+  expect_equal(pharos:::win_to_wsl_path("C:\\Users\\dkutzen\\phage.fasta"), "/mnt/c/Users/dkutzen/phage.fasta")
+  expect_equal(pharos:::win_to_wsl_path("D:/data/runs/phage_01"), "/mnt/d/data/runs/phage_01")
+  expect_equal(pharos:::win_to_wsl_path("E:"), "/mnt/e")
+  expect_equal(pharos:::win_to_wsl_path("/home/dkutzen/phage.fasta"), "/home/dkutzen/phage.fasta")
+})
+
+test_that("detect_phantom_installation validates ssh backend options", {
+  ssh_bin <- Sys.which("ssh")
+  res_missing_host <- detect_phantom_installation(backend = "ssh", backend_opts = list())
+  expect_false(isTRUE(res_missing_host$installed))
+  expect_equal(res_missing_host$backend, "ssh")
+  expect_true(nzchar(res_missing_host$reason))
+
+  if (nzchar(ssh_bin)) {
+    res_ok <- detect_phantom_installation(backend = "ssh", backend_opts = list(ssh_host = "user@hpc.example.edu"))
+    expect_true(isTRUE(res_ok$installed))
+    expect_equal(res_ok$backend, "ssh")
+    expect_null(res_ok$reason)
+  }
+})

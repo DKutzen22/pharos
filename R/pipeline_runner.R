@@ -14,18 +14,179 @@
 #' @param device Acceleration device: 'auto', 'cpu', or 'cuda' (default: 'auto').
 #' @param executor Execution target: 'local', 'slurm', or 'k8s' (default: 'local').
 #' @param program Target pipeline tool: 'all', 'phold_phynteny', 'pharokka', 'phold', or 'phynteny'.
+#' @param backend Execution backend: 'auto', 'local', 'wsl', 'docker', or 'ssh'.
+#' @param backend_opts Optional named list of backend-specific options
+#'   (\code{wsl_distro}, \code{docker_image}, \code{ssh_host}, \code{ssh_user}, \code{ssh_remote_dir}).
 #' @return Job handle object with active process.
 #' @export
-#' Detect Local PHANTOM Installation
+#' Convert Windows Path to WSL2 Mount Path
+#'
+#' @param p Character path (e.g. \code{C:\\Users\\name\\file.fasta}).
+#' @return Character path converted for WSL2 (e.g. \code{/mnt/c/Users/name/file.fasta}).
+win_to_wsl_path <- function(p) {
+  if (is.null(p) || length(p) == 0 || !nzchar(p[1])) return(p)
+  p_norm <- gsub("\\\\", "/", as.character(p[1]))
+  m <- regexec("^([A-Za-z]):(/.*)?$", p_norm)
+  parts <- regmatches(p_norm, m)[[1]]
+  if (length(parts) >= 2) {
+    drive <- tolower(parts[2])
+    rest <- if (length(parts) >= 3 && nzchar(parts[3])) parts[3] else ""
+    return(paste0("/mnt/", drive, rest))
+  }
+  p_norm
+}
+
+#' Detect PHANTOM Installation Across Backends
 #'
 #' @param phantom_root Optional explicit PHANTOM repository root path.
-#' @return A list with \code{installed} (logical), \code{executable},
+#' @param backend Execution backend: \code{"auto"}, \code{"local"}, \code{"wsl"},
+#'   \code{"docker"}, or \code{"ssh"}.
+#' @param backend_opts Optional named list of backend-specific options
+#'   (\code{wsl_distro}, \code{docker_image}, \code{ssh_host}, \code{ssh_user}).
+#' @return A list with \code{installed} (logical), \code{backend}, \code{executable},
 #'   \code{phantom_root}, and \code{reason}.
 #' @export
-detect_phantom_installation <- function(phantom_root = NULL) {
+detect_phantom_installation <- function(phantom_root = NULL,
+                                        backend = c("auto", "local", "wsl", "docker", "ssh"),
+                                        backend_opts = list()) {
+  backend <- match.arg(backend)
+  if (is.null(backend_opts)) backend_opts <- list()
+
+  if (identical(backend, "auto")) {
+    candidates_order <- if (identical(.Platform$OS.type, "windows")) {
+      c("wsl", "docker", "local")
+    } else {
+      c("local", "docker")
+    }
+    reasons <- character(0)
+    for (b in candidates_order) {
+      res <- detect_phantom_installation(phantom_root = phantom_root, backend = b, backend_opts = backend_opts)
+      if (isTRUE(res$installed)) return(res)
+      if (!is.null(res$reason)) reasons <- c(reasons, sprintf("[%s] %s", b, res$reason))
+    }
+    return(list(
+      installed = FALSE,
+      backend = "auto",
+      executable = NULL,
+      phantom_root = NULL,
+      reason = paste("PHANTOM is not installed on any auto-detected backend:", paste(reasons, collapse = " | "))
+    ))
+  }
+
+  if (identical(backend, "wsl")) {
+    wsl_exec <- Sys.which("wsl")
+    if (!nzchar(wsl_exec)) wsl_exec <- Sys.which("wsl.exe")
+    if (!nzchar(wsl_exec)) {
+      return(list(
+        installed = FALSE,
+        backend = "wsl",
+        executable = NULL,
+        phantom_root = NULL,
+        reason = "WSL2 ('wsl' / 'wsl.exe') was not found on PATH."
+      ))
+    }
+    wsl_prefix <- if (!is.null(backend_opts$wsl_distro) && nzchar(trimws(backend_opts$wsl_distro))) {
+      c("-d", trimws(backend_opts$wsl_distro))
+    } else {
+      character(0)
+    }
+    wsl_probe <- "which phantom >/dev/null 2>&1 || python3 -c 'import phantom' >/dev/null 2>&1"
+    mod_ok <- tryCatch({
+      rc <- suppressWarnings(system2(wsl_exec, c(wsl_prefix, "bash", "-lc", shQuote(wsl_probe)), stdout = FALSE, stderr = FALSE))
+      identical(as.integer(rc), 0L)
+    }, error = function(e) FALSE)
+    if (!isTRUE(mod_ok)) {
+      return(list(
+        installed = FALSE,
+        backend = "wsl",
+        executable = wsl_exec,
+        phantom_root = NULL,
+        reason = "PHANTOM is not installed inside WSL2 (neither 'phantom' nor 'python3 -c import phantom' succeeded)."
+      ))
+    }
+    return(list(
+      installed = TRUE,
+      backend = "wsl",
+      executable = wsl_exec,
+      phantom_root = NULL,
+      reason = NULL
+    ))
+  }
+
+  if (identical(backend, "docker")) {
+    docker_exec <- Sys.which("docker")
+    if (!nzchar(docker_exec)) {
+      return(list(
+        installed = FALSE,
+        backend = "docker",
+        executable = NULL,
+        phantom_root = NULL,
+        reason = "Docker CLI ('docker') was not found on PATH."
+      ))
+    }
+    img_name <- if (!is.null(backend_opts$docker_image) && nzchar(trimws(backend_opts$docker_image))) {
+      trimws(backend_opts$docker_image)
+    } else {
+      "ghcr.io/dkutzen22/phantom:latest"
+    }
+    img_ok <- tryCatch({
+      rc <- suppressWarnings(system2(docker_exec, c("image", "inspect", shQuote(img_name)), stdout = FALSE, stderr = FALSE))
+      identical(as.integer(rc), 0L)
+    }, error = function(e) FALSE)
+    if (!isTRUE(img_ok)) {
+      return(list(
+        installed = FALSE,
+        backend = "docker",
+        executable = docker_exec,
+        phantom_root = NULL,
+        reason = sprintf("PHANTOM Docker image '%s' is not available locally.", img_name)
+      ))
+    }
+    return(list(
+      installed = TRUE,
+      backend = "docker",
+      executable = docker_exec,
+      phantom_root = NULL,
+      reason = NULL
+    ))
+  }
+
+  if (identical(backend, "ssh")) {
+    ssh_exec <- Sys.which("ssh")
+    if (!nzchar(ssh_exec)) {
+      return(list(
+        installed = FALSE,
+        backend = "ssh",
+        executable = NULL,
+        phantom_root = NULL,
+        reason = "SSH client ('ssh') was not found on PATH."
+      ))
+    }
+    ssh_host <- if (!is.null(backend_opts$ssh_host)) trimws(as.character(backend_opts$ssh_host)) else ""
+    if (!nzchar(ssh_host)) {
+      return(list(
+        installed = FALSE,
+        backend = "ssh",
+        executable = ssh_exec,
+        phantom_root = NULL,
+        reason = "SSH host (backend_opts$ssh_host) is required for the SSH backend."
+      ))
+    }
+    return(list(
+      installed = TRUE,
+      backend = "ssh",
+      executable = ssh_exec,
+      phantom_root = NULL,
+      reason = NULL
+    ))
+  }
+
+  # Local backend
   cli_path <- Sys.which("phantom")
   conda_phantom <- file.path(Sys.getenv("HOME"), "miniconda3", "envs", "snakemake", "bin", "phantom")
   miniforge_phantom <- file.path(Sys.getenv("HOME"), "miniforge3", "envs", "snakemake", "bin", "phantom")
+  win_conda_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniconda3", "envs", "snakemake", "Scripts", "phantom.exe")
+  win_miniforge_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniforge3", "envs", "snakemake", "Scripts", "phantom.exe")
 
   candidates <- c(
     if (!is.null(phantom_root) && nzchar(trimws(phantom_root))) trimws(phantom_root) else character(0),
@@ -37,7 +198,12 @@ detect_phantom_installation <- function(phantom_root = NULL) {
   found_roots <- candidates[dir.exists(candidates)]
   resolved_root <- if (length(found_roots) > 0) normalizePath(found_roots[1], mustWork = TRUE) else NULL
 
-  has_cli <- nzchar(cli_path) || file.exists(conda_phantom) || file.exists(miniforge_phantom)
+  win_venv_phantom <- if (!is.null(resolved_root)) file.path(resolved_root, ".venv", "Scripts", "phantom.exe") else ""
+
+  has_cli <- nzchar(cli_path) || file.exists(conda_phantom) || file.exists(miniforge_phantom) ||
+    (nzchar(win_conda_phantom) && file.exists(win_conda_phantom)) ||
+    (nzchar(win_miniforge_phantom) && file.exists(win_miniforge_phantom)) ||
+    (nzchar(win_venv_phantom) && file.exists(win_venv_phantom))
   has_root <- !is.null(resolved_root) && (
     file.exists(file.path(resolved_root, "workflow", "Snakefile")) ||
     dir.exists(file.path(resolved_root, "phantom"))
@@ -49,13 +215,22 @@ detect_phantom_installation <- function(phantom_root = NULL) {
     conda_phantom
   } else if (file.exists(miniforge_phantom)) {
     miniforge_phantom
+  } else if (nzchar(win_conda_phantom) && file.exists(win_conda_phantom)) {
+    win_conda_phantom
+  } else if (nzchar(win_miniforge_phantom) && file.exists(win_miniforge_phantom)) {
+    win_miniforge_phantom
+  } else if (nzchar(win_venv_phantom) && file.exists(win_venv_phantom)) {
+    win_venv_phantom
   } else {
-    Sys.which("python3")
+    py <- Sys.which("python3")
+    if (!nzchar(py)) py <- Sys.which("python")
+    py
   }
 
   if (!has_cli && !has_root) {
     return(list(
       installed = FALSE,
+      backend = "local",
       executable = NULL,
       phantom_root = NULL,
       reason = "PHANTOM is not installed (no 'phantom' executable or PHANTOM workflow directory found)."
@@ -68,6 +243,7 @@ detect_phantom_installation <- function(phantom_root = NULL) {
     if (!nzchar(py_exec)) {
       return(list(
         installed = FALSE,
+        backend = "local",
         executable = NULL,
         phantom_root = resolved_root,
         reason = "PHANTOM directory found, but Python 3 is not installed on PATH."
@@ -80,6 +256,7 @@ detect_phantom_installation <- function(phantom_root = NULL) {
     if (!isTRUE(mod_ok)) {
       return(list(
         installed = FALSE,
+        backend = "local",
         executable = NULL,
         phantom_root = resolved_root,
         reason = "PHANTOM is not installed in the active Python environment ('import phantom' failed)."
@@ -90,6 +267,7 @@ detect_phantom_installation <- function(phantom_root = NULL) {
 
   list(
     installed = TRUE,
+    backend = "local",
     executable = exec_path,
     phantom_root = resolved_root,
     reason = NULL
@@ -101,9 +279,68 @@ detect_phantom_installation <- function(phantom_root = NULL) {
 #' @param repo GitHub repository slug (default: \code{"DKutzen22/phantom"}).
 #' @param install_dir Target installation directory (defaults to
 #'   \code{file.path(tools::R_user_dir("pharos", "data"), "phantom")}).
-#' @return A list with \code{installed}, \code{install_dir}, and \code{version}.
+#' @param backend Target backend: \code{"local"}, \code{"wsl"}, or \code{"docker"}.
+#' @param backend_opts Optional named list of backend-specific options
+#'   (\code{wsl_distro}, \code{docker_image}).
+#' @return A list with \code{installed}, \code{install_dir}, \code{version}, and \code{backend}.
 #' @export
-install_phantom_from_github <- function(repo = "DKutzen22/phantom", install_dir = NULL) {
+install_phantom_from_github <- function(repo = "DKutzen22/phantom",
+                                        install_dir = NULL,
+                                        backend = c("local", "wsl", "docker"),
+                                        backend_opts = list()) {
+  backend <- match.arg(backend)
+  if (is.null(backend_opts)) backend_opts <- list()
+
+  if (identical(backend, "wsl")) {
+    wsl_exec <- Sys.which("wsl")
+    if (!nzchar(wsl_exec)) wsl_exec <- Sys.which("wsl.exe")
+    if (!nzchar(wsl_exec)) {
+      stop("WSL2 ('wsl' / 'wsl.exe') was not found on PATH.")
+    }
+    wsl_prefix <- if (!is.null(backend_opts$wsl_distro) && nzchar(trimws(backend_opts$wsl_distro))) {
+      c("-d", trimws(backend_opts$wsl_distro))
+    } else {
+      character(0)
+    }
+    wsl_target <- "~/.local/share/pharos/phantom"
+    wsl_cmd <- sprintf(
+      "mkdir -p ~/.local/share/pharos && rm -rf %s && (git clone --depth 1 https://github.com/%s.git %s || (mkdir -p %s && curl -fsSL https://github.com/%s/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C %s)) && python3 -m pip install --user -e %s",
+      wsl_target, repo, wsl_target, wsl_target, repo, wsl_target, wsl_target
+    )
+    rc <- suppressWarnings(system2(wsl_exec, c(wsl_prefix, "bash", "-lc", shQuote(wsl_cmd))))
+    if (!identical(as.integer(rc), 0L)) {
+      stop("Failed to install PHANTOM inside WSL2 (exit status ", rc, ").")
+    }
+    return(list(
+      installed = TRUE,
+      install_dir = wsl_target,
+      version = "latest",
+      backend = "wsl"
+    ))
+  }
+
+  if (identical(backend, "docker")) {
+    docker_exec <- Sys.which("docker")
+    if (!nzchar(docker_exec)) {
+      stop("Docker CLI ('docker') was not found on PATH.")
+    }
+    img_name <- if (!is.null(backend_opts$docker_image) && nzchar(trimws(backend_opts$docker_image))) {
+      trimws(backend_opts$docker_image)
+    } else {
+      "ghcr.io/dkutzen22/phantom:latest"
+    }
+    rc <- suppressWarnings(system2(docker_exec, c("pull", shQuote(img_name))))
+    if (!identical(as.integer(rc), 0L)) {
+      stop(sprintf("Failed to pull PHANTOM Docker image '%s' (exit status %s).", img_name, rc))
+    }
+    return(list(
+      installed = TRUE,
+      install_dir = img_name,
+      version = img_name,
+      backend = "docker"
+    ))
+  }
+
   target_dir <- if (!is.null(install_dir) && nzchar(trimws(install_dir))) {
     trimws(install_dir)
   } else {
@@ -157,7 +394,8 @@ install_phantom_from_github <- function(repo = "DKutzen22/phantom", install_dir 
   list(
     installed = TRUE,
     install_dir = target_dir,
-    version = ver_label
+    version = ver_label,
+    backend = "local"
   )
 }
 
@@ -169,50 +407,103 @@ start_phantom_job <- function(isolate_id,
                               cores = 4,
                               device = "auto",
                               executor = c("local", "slurm", "k8s"),
-                              program = c("all", "phold_phynteny", "pharokka", "phold", "phynteny")) {
+                              program = c("all", "phold_phynteny", "pharokka", "phold", "phynteny"),
+                              backend = c("auto", "local", "wsl", "docker", "ssh"),
+                              backend_opts = list()) {
   executor <- match.arg(executor)
   program <- match.arg(program)
+  backend <- match.arg(backend)
+  if (is.null(backend_opts)) backend_opts <- list()
+
   clean_id <- gsub("[^A-Za-z0-9_-]", "_", isolate_id)
   if (!nzchar(clean_id)) clean_id <- paste0("phage_", format(Sys.time(), "%Y%m%d_%H%M%S"))
 
   # 0. Verify PHANTOM is installed before creating run directories or staging files
-  det <- detect_phantom_installation(phantom_root)
+  det <- detect_phantom_installation(phantom_root, backend = backend, backend_opts = backend_opts)
   if (!isTRUE(det$installed)) {
     stop(structure(
-      list(message = det$reason),
+      list(message = det$reason, backend = det$backend),
       class = c("phantom_not_installed", "error", "condition")
     ))
   }
+  resolved_backend <- if (!is.null(det$backend) && nzchar(det$backend)) det$backend else backend
 
   # 1. Resolve PHANTOM root directory
-  if (is.null(phantom_root) || phantom_root == "") {
-    phantom_root <- if (!is.null(det$phantom_root)) det$phantom_root else file.path(Sys.getenv("HOME"), "projects", "phage", "phantom")
+  if (is.null(phantom_root) || !nzchar(phantom_root)) {
+    phantom_root <- det$phantom_root
   }
 
   # 2. Resolve run directory
   if (is.null(output_root) || !nzchar(output_root)) {
     runs_candidate <- file.path(Sys.getenv("HOME"), "projects", "phage", "runs")
-    if (!dir.exists(runs_candidate)) {
-      runs_candidate <- file.path(phantom_root, "Output")
+    if (dir.exists(runs_candidate)) {
+      output_root <- runs_candidate
+    } else if (!is.null(phantom_root) && nzchar(phantom_root)) {
+      output_root <- file.path(phantom_root, "Output")
+    } else {
+      output_root <- file.path(tools::R_user_dir("pharos", which = "data"), "runs")
     }
-    output_root <- runs_candidate
   }
   run_dir <- file.path(output_root, clean_id)
   if (!dir.exists(run_dir)) dir.create(run_dir, recursive = TRUE)
 
   # 3. Stage FASTA cleanly into isolated run directory
-  staged_fasta <- file.path(run_dir, paste0(clean_id, ".fasta"))
+  fasta_name <- paste0(clean_id, ".fasta")
+  staged_fasta <- file.path(run_dir, fasta_name)
   file.copy(input_file_path, staged_fasta, overwrite = TRUE)
 
-  # 4. Generate isolated run_config.json
+  # 4. Generate isolated run_config.json (paths adjusted per backend)
   config_file <- file.path(run_dir, "run_config.json")
+  ssh_target <- NULL
+  ssh_remote_run <- NULL
+
+  if (identical(resolved_backend, "docker")) {
+    cfg_input_dir <- "/data"
+    cfg_output_dir <- "/data"
+    cfg_logs_dir <- "/data/logs"
+    cfg_envs_dir <- "/opt/phantom/workflow/envs"
+  } else if (identical(resolved_backend, "wsl")) {
+    wsl_run_dir <- win_to_wsl_path(run_dir)
+    cfg_input_dir <- wsl_run_dir
+    cfg_output_dir <- wsl_run_dir
+    cfg_logs_dir <- paste0(wsl_run_dir, "/logs")
+    cfg_envs_dir <- "~/.local/share/pharos/phantom/workflow/envs"
+  } else if (identical(resolved_backend, "ssh")) {
+    ssh_host <- trimws(as.character(backend_opts$ssh_host))
+    ssh_target <- if (!is.null(backend_opts$ssh_user) && nzchar(trimws(backend_opts$ssh_user)) && !grepl("@", ssh_host, fixed = TRUE)) {
+      paste0(trimws(backend_opts$ssh_user), "@", ssh_host)
+    } else {
+      ssh_host
+    }
+    ssh_remote_base <- if (!is.null(backend_opts$ssh_remote_dir) && nzchar(trimws(backend_opts$ssh_remote_dir))) {
+      trimws(backend_opts$ssh_remote_dir)
+    } else {
+      "~/phantom_runs"
+    }
+    ssh_remote_base <- sub("/+$", "", ssh_remote_base)
+    ssh_remote_run <- paste0(ssh_remote_base, "/", clean_id)
+    cfg_input_dir <- ssh_remote_run
+    cfg_output_dir <- ssh_remote_run
+    cfg_logs_dir <- paste0(ssh_remote_run, "/logs")
+    cfg_envs_dir <- "workflow/envs"
+  } else {
+    cfg_input_dir <- run_dir
+    cfg_output_dir <- run_dir
+    cfg_logs_dir <- file.path(run_dir, "logs")
+    cfg_envs_dir <- if (!is.null(phantom_root) && nzchar(phantom_root)) {
+      file.path(phantom_root, "workflow", "envs")
+    } else {
+      file.path(run_dir, "envs")
+    }
+  }
+
   run_config <- list(
     sample_ids = list(clean_id),
     directories = list(
-      input_dir = run_dir,
-      output_dir = run_dir,
-      logs_dir = file.path(run_dir, "logs"),
-      environments_dir = file.path(phantom_root, "workflow", "envs")
+      input_dir = cfg_input_dir,
+      output_dir = cfg_output_dir,
+      logs_dir = cfg_logs_dir,
+      environments_dir = cfg_envs_dir
     ),
     threads = list(
       pharokka = as.integer(cores),
@@ -228,35 +519,121 @@ start_phantom_job <- function(isolate_id,
   )
   jsonlite::write_json(run_config, config_file, auto_unbox = TRUE, pretty = TRUE)
 
-  # 5. Build execution command using modern CLI flags
+  # 5. Build backend-specific execution command
   log_file <- file.path(run_dir, "phantom_execution.log")
-  args <- c(
-    "-i", staged_fasta,
-    "-o", run_dir,
-    "-c", config_file,
-    "-t", as.character(cores),
-    "-d", device,
-    "-e", executor,
-    "--quiet"
-  )
-  if (program != "all" && program != "phold_phynteny") {
-    args <- c(args, "-p", program)
-  }
+  prog_args <- if (program != "all" && program != "phold_phynteny") c("-p", program) else character(0)
+  proc_wd <- if (!is.null(phantom_root) && dir.exists(phantom_root)) phantom_root else run_dir
 
-  cli_path <- Sys.which("phantom")
-  if (!nzchar(cli_path)) {
-    # Check conda env
+  if (identical(resolved_backend, "wsl")) {
+    wsl_exec <- if (!is.null(det$executable) && nzchar(det$executable)) det$executable else {
+      w <- Sys.which("wsl")
+      if (nzchar(w)) w else Sys.which("wsl.exe")
+    }
+    wsl_prefix <- if (!is.null(backend_opts$wsl_distro) && nzchar(trimws(backend_opts$wsl_distro))) {
+      c("-d", trimws(backend_opts$wsl_distro))
+    } else {
+      character(0)
+    }
+    wsl_fasta <- win_to_wsl_path(staged_fasta)
+    wsl_run <- win_to_wsl_path(run_dir)
+    wsl_cfg <- win_to_wsl_path(config_file)
+    wsl_flags <- c(
+      "-i", shQuote(wsl_fasta),
+      "-o", shQuote(wsl_run),
+      "-c", shQuote(wsl_cfg),
+      "-t", as.character(cores),
+      "-d", shQuote(device),
+      "-e", shQuote(executor),
+      "--quiet",
+      prog_args
+    )
+    flags_str <- paste(wsl_flags, collapse = " ")
+    bash_script <- sprintf(
+      "if command -v phantom >/dev/null 2>&1; then phantom %s; else python3 -m phantom.UI.cli %s; fi",
+      flags_str, flags_str
+    )
+    executable <- wsl_exec
+    args <- c(wsl_prefix, "bash", "-lc", bash_script)
+    proc_wd <- run_dir
+  } else if (identical(resolved_backend, "docker")) {
+    docker_exec <- if (!is.null(det$executable) && nzchar(det$executable)) det$executable else Sys.which("docker")
+    img_name <- if (!is.null(backend_opts$docker_image) && nzchar(trimws(backend_opts$docker_image))) {
+      trimws(backend_opts$docker_image)
+    } else {
+      "ghcr.io/dkutzen22/phantom:latest"
+    }
+    host_run_dir <- normalizePath(run_dir, winslash = "/", mustWork = FALSE)
+    executable <- docker_exec
+    args <- c(
+      "run", "--rm",
+      "-v", paste0(host_run_dir, ":/data"),
+      img_name,
+      "phantom",
+      "-i", paste0("/data/", fasta_name),
+      "-o", "/data",
+      "-c", "/data/run_config.json",
+      "-t", as.character(cores),
+      "-d", device,
+      "-e", executor,
+      "--quiet",
+      prog_args
+    )
+    proc_wd <- run_dir
+  } else if (identical(resolved_backend, "ssh")) {
+    ssh_exec <- if (!is.null(det$executable) && nzchar(det$executable)) det$executable else Sys.which("ssh")
+    scp_exec <- Sys.which("scp")
+    if (!nzchar(scp_exec)) {
+      stop("SCP client ('scp') was not found on PATH; cannot stage files for SSH backend.")
+    }
+    mk_rc <- suppressWarnings(system2(ssh_exec, c(ssh_target, shQuote(sprintf("mkdir -p %s", ssh_remote_run)))))
+    if (!identical(as.integer(mk_rc), 0L)) {
+      stop(sprintf("Failed to create remote run directory '%s' on '%s'.", ssh_remote_run, ssh_target))
+    }
+    scp_rc <- suppressWarnings(system2(scp_exec, c(staged_fasta, config_file, paste0(ssh_target, ":", ssh_remote_run, "/"))))
+    if (!identical(as.integer(scp_rc), 0L)) {
+      stop(sprintf("Failed to stage FASTA and config to '%s:%s/'.", ssh_target, ssh_remote_run))
+    }
+    prog_flag <- if (length(prog_args) > 0) paste("", paste(prog_args, collapse = " ")) else ""
+    remote_cmd <- sprintf(
+      "mkdir -p %s && phantom -i %s/%s -o %s -c %s/run_config.json -t %d -d %s -e %s --quiet%s",
+      ssh_remote_run, ssh_remote_run, fasta_name, ssh_remote_run, ssh_remote_run,
+      as.integer(cores), device, executor, prog_flag
+    )
+    executable <- ssh_exec
+    args <- c(ssh_target, remote_cmd)
+    proc_wd <- run_dir
+  } else {
+    # Local backend
+    args <- c(
+      "-i", staged_fasta,
+      "-o", run_dir,
+      "-c", config_file,
+      "-t", as.character(cores),
+      "-d", device,
+      "-e", executor,
+      "--quiet",
+      prog_args
+    )
+    cli_path <- Sys.which("phantom")
     conda_phantom <- file.path(Sys.getenv("HOME"), "miniconda3", "envs", "snakemake", "bin", "phantom")
-    if (file.exists(conda_phantom)) {
+    win_conda_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniconda3", "envs", "snakemake", "Scripts", "phantom.exe")
+    win_venv_phantom <- if (!is.null(phantom_root) && nzchar(phantom_root)) file.path(phantom_root, ".venv", "Scripts", "phantom.exe") else ""
+
+    if (nzchar(cli_path)) {
+      executable <- cli_path
+    } else if (file.exists(conda_phantom)) {
       executable <- conda_phantom
+    } else if (nzchar(win_conda_phantom) && file.exists(win_conda_phantom)) {
+      executable <- win_conda_phantom
+    } else if (nzchar(win_venv_phantom) && file.exists(win_venv_phantom)) {
+      executable <- win_venv_phantom
     } else {
       py_exec <- Sys.which("python3")
+      if (!nzchar(py_exec)) py_exec <- Sys.which("python")
       if (!nzchar(py_exec)) py_exec <- "python"
       executable <- py_exec
       args <- c("-m", "phantom.UI.cli", args)
     }
-  } else {
-    executable <- cli_path
   }
 
   # 6. Spawn detached process so closing browser/UI does not abort long runs
@@ -264,7 +641,7 @@ start_phantom_job <- function(isolate_id,
     processx::process$new(
       command = executable,
       args = args,
-      wd = phantom_root,
+      wd = proc_wd,
       stdout = log_file,
       stderr = "2>&1",
       cleanup = FALSE,
@@ -301,6 +678,10 @@ start_phantom_job <- function(isolate_id,
     job_meta_file = job_meta_file,
     phantom_root = phantom_root,
     program = program,
+    backend = resolved_backend,
+    ssh_target = ssh_target,
+    ssh_remote_run = ssh_remote_run,
+    ssh_synced = FALSE,
     started_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
     status = "running",
     ingested = FALSE,
@@ -333,6 +714,10 @@ persist_phantom_job_meta <- function(job_handle) {
     manifest_file = job_handle$manifest_file,
     phantom_root = job_handle$phantom_root,
     program = job_handle$program,
+    backend = job_handle$backend,
+    ssh_target = job_handle$ssh_target,
+    ssh_remote_run = job_handle$ssh_remote_run,
+    ssh_synced = isTRUE(job_handle$ssh_synced),
     started_at = as.character(job_handle$started_at),
     status = job_handle$status,
     ingested = isTRUE(job_handle$ingested)
@@ -444,6 +829,10 @@ discover_pending_phantom_jobs <- function(phantom_root = NULL) {
       job_meta_file = mf,
       phantom_root = m$phantom_root,
       program = m$program,
+      backend = m$backend,
+      ssh_target = m$ssh_target,
+      ssh_remote_run = m$ssh_remote_run,
+      ssh_synced = isTRUE(m$ssh_synced),
       started_at = m$started_at,
       status = if (!is.null(m$status)) m$status else "running",
       ingested = FALSE,
@@ -527,6 +916,19 @@ poll_phantom_job <- function(job_handle) {
     "completed"
   } else {
     "failed"
+  }
+
+  if (identical(status, "completed") && identical(job_handle$backend, "ssh") &&
+      !isTRUE(job_handle$ssh_synced) &&
+      !is.null(job_handle$ssh_target) && !is.null(job_handle$ssh_remote_run)) {
+    scp_exec <- Sys.which("scp")
+    if (nzchar(scp_exec)) {
+      remote_src <- paste0(job_handle$ssh_target, ":", job_handle$ssh_remote_run, "/.")
+      scp_rc <- suppressWarnings(system2(scp_exec, c("-r", remote_src, job_handle$run_dir), stdout = FALSE, stderr = FALSE))
+      if (identical(as.integer(scp_rc), 0L)) {
+        job_handle$ssh_synced <- TRUE
+      }
+    }
   }
 
   job_handle$status <- status

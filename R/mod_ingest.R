@@ -91,6 +91,60 @@ mod_ingest_ui <- function(id) {
                   width = "100%"
                 )
               ),
+              bslib::layout_columns(
+                col_widths = c(4, 8),
+                shiny::selectInput(
+                  ns("pipeline_backend"),
+                  "PHANTOM Backend",
+                  choices = c(
+                    "Auto-detect" = "auto",
+                    "Local (Native)" = "local",
+                    "WSL2 (Windows)" = "wsl",
+                    "Docker Container" = "docker",
+                    "Remote Server (SSH)" = "ssh"
+                  ),
+                  selected = "auto",
+                  width = "100%"
+                ),
+                shiny::div(
+                  shiny::conditionalPanel(
+                    condition = sprintf("input['%s'] == 'wsl'", ns("pipeline_backend")),
+                    shiny::textInput(
+                      ns("backend_wsl_distro"),
+                      "WSL Distro (optional)",
+                      placeholder = "Default distro (e.g. Ubuntu)",
+                      width = "100%"
+                    )
+                  ),
+                  shiny::conditionalPanel(
+                    condition = sprintf("input['%s'] == 'docker'", ns("pipeline_backend")),
+                    shiny::textInput(
+                      ns("backend_docker_image"),
+                      "Docker Image",
+                      value = "ghcr.io/dkutzen22/phantom:latest",
+                      width = "100%"
+                    )
+                  ),
+                  shiny::conditionalPanel(
+                    condition = sprintf("input['%s'] == 'ssh'", ns("pipeline_backend")),
+                    bslib::layout_columns(
+                      col_widths = c(6, 6),
+                      shiny::textInput(
+                        ns("backend_ssh_host"),
+                        "SSH Host (user@server)",
+                        placeholder = "e.g. dkutzen@hpc.example.edu",
+                        width = "100%"
+                      ),
+                      shiny::textInput(
+                        ns("backend_ssh_dir"),
+                        "Remote Work Dir",
+                        value = "~/phantom_runs",
+                        width = "100%"
+                      )
+                    )
+                  )
+                )
+              ),
               shiny::div(
                 class = "mt-3 d-flex align-items-center gap-3 flex-wrap",
                 shiny::actionButton(
@@ -616,25 +670,66 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
         iso_id <- gsub("[^A-Za-z0-9_-]", "_", iso_id)
       }
 
+      selected_backend <- if (!is.null(input$pipeline_backend)) input$pipeline_backend else "auto"
+      backend_opts <- list(
+        wsl_distro = input$backend_wsl_distro,
+        docker_image = input$backend_docker_image,
+        ssh_host = input$backend_ssh_host,
+        ssh_remote_dir = input$backend_ssh_dir
+      )
+
       job <- tryCatch({
         start_phantom_job(
           isolate_id = iso_id,
           input_file_path = fasta_path,
           cores = input$pipeline_cores,
           executor = input$pipeline_executor,
-          program = input$pipeline_program
+          program = input$pipeline_program,
+          backend = selected_backend,
+          backend_opts = backend_opts
         )
       }, error = function(e) {
         if (inherits(e, "phantom_not_installed") || grepl("PHANTOM is not installed", e$message, fixed = TRUE)) {
           status_msg(list(type = "danger", text = e$message))
+          err_backend <- if (!is.null(e$backend) && nzchar(e$backend)) e$backend else selected_backend
+          setup_ui <- if (identical(err_backend, "wsl")) {
+            list(
+              prompt = "Would you like Pharos to install PHANTOM inside your WSL2 environment now?",
+              btn_label = "Setup PHANTOM in WSL2",
+              can_install = TRUE
+            )
+          } else if (identical(err_backend, "docker")) {
+            list(
+              prompt = "Would you like Pharos to pull the PHANTOM Docker image now?",
+              btn_label = "Pull PHANTOM Docker Image",
+              can_install = TRUE
+            )
+          } else if (identical(err_backend, "ssh")) {
+            list(
+              prompt = "Please verify your SSH Host (user@server) and ensure PHANTOM is installed on the remote server.",
+              btn_label = NULL,
+              can_install = FALSE
+            )
+          } else {
+            list(
+              prompt = "Would you like Pharos to download and install the latest PHANTOM release from GitHub now?",
+              btn_label = "Install Latest PHANTOM",
+              can_install = TRUE
+            )
+          }
+          modal_footer <- if (isTRUE(setup_ui$can_install)) {
+            shiny::tagList(
+              shiny::modalButton("Cancel"),
+              shiny::actionButton(session$ns("btn_install_phantom"), setup_ui$btn_label, class = "btn-primary", icon = shiny::icon("download"))
+            )
+          } else {
+            shiny::modalButton("Close")
+          }
           shiny::showModal(shiny::modalDialog(
             title = "PHANTOM Pipeline Not Installed",
             shiny::p(class = "mb-2", e$message),
-            shiny::p(class = "text-muted fs-7 mb-0", "Would you like Pharos to download and install the latest PHANTOM release from GitHub now?"),
-            footer = shiny::tagList(
-              shiny::modalButton("Cancel"),
-              shiny::actionButton(session$ns("btn_install_phantom"), "Install Latest PHANTOM", class = "btn-primary", icon = shiny::icon("download"))
-            ),
+            shiny::p(class = "text-muted fs-7 mb-0", setup_ui$prompt),
+            footer = modal_footer,
             easyClose = TRUE
           ))
         } else {
@@ -654,9 +749,21 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
 
     # Install latest PHANTOM release from GitHub on user confirmation
     shiny::observeEvent(input$btn_install_phantom, {
-      shiny::withProgress(message = "Downloading & installing latest PHANTOM release...", value = 0.3, {
+      selected_backend <- if (!is.null(input$pipeline_backend)) input$pipeline_backend else "auto"
+      install_backend <- if (selected_backend %in% c("local", "wsl", "docker")) {
+        selected_backend
+      } else if (identical(.Platform$OS.type, "windows") && (nzchar(Sys.which("wsl")) || nzchar(Sys.which("wsl.exe")))) {
+        "wsl"
+      } else {
+        "local"
+      }
+      backend_opts <- list(
+        wsl_distro = input$backend_wsl_distro,
+        docker_image = input$backend_docker_image
+      )
+      shiny::withProgress(message = sprintf("Setting up PHANTOM (%s backend)...", install_backend), value = 0.3, {
         res <- tryCatch({
-          install_phantom_from_github()
+          install_phantom_from_github(backend = install_backend, backend_opts = backend_opts)
         }, error = function(e) {
           shiny::showNotification(paste("PHANTOM installation failed:", e$message), type = "error", session = session)
           NULL
@@ -665,7 +772,7 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
           shiny::removeModal()
           status_msg(list(
             type = "success",
-            text = sprintf("Installed PHANTOM (%s) to %s. Click 'Launch Pipeline' to start your run.", res$version, res$install_dir)
+            text = sprintf("Installed PHANTOM (%s, %s backend) to %s. Click 'Launch Pipeline' to start your run.", res$version, install_backend, res$install_dir)
           ))
           shiny::showNotification(sprintf("PHANTOM (%s) installed!", res$version), type = "message", session = session)
         }
