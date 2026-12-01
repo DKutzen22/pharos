@@ -7,13 +7,17 @@
 run_ncbi_blast(
   sequence,
   program = c("blastp", "blastx", "blastn"),
-  database = c("swissprot", "refseq_protein", "nr", "pdb", "nt"),
+  database = c("nr_cluster_seq", "swissprot", "refseq_protein", "nr", "pdb", "nt",
+    "core_nt", "refseq_representative_genomes"),
   max_hits = 10,
   api_key = NULL,
-  poll_interval = 6,
+  poll_interval = 15,
   max_poll_time = 300,
   mock_fallback = FALSE,
-  progress_callback = NULL
+  progress_callback = NULL,
+  tool = "pharos",
+  email = "dalton@kutzen.org",
+  megablast = TRUE
 )
 }
 \arguments{
@@ -21,19 +25,25 @@ run_ncbi_blast(
 
 \item{program}{Character string indicating the BLAST program ("blastp", "blastx", or "blastn").}
 
-\item{database}{Character string indicating target database ("swissprot", "refseq_protein", "nr", "pdb", "nt").}
+\item{database}{Character string indicating target database (defaults to "nr_cluster_seq" for protein BLAST or "nt" for blastn; e.g., "nr_cluster_seq", "swissprot", "refseq_protein", "nr", "pdb", "nt", "core_nt", "refseq_representative_genomes").}
 
 \item{max_hits}{Maximum number of alignments to return (default 10).}
 
 \item{api_key}{Optional NCBI API key to increase rate limits to 10 req/s.}
 
-\item{poll_interval}{Seconds between status polling requests (default 6, recommended >= 5).}
+\item{poll_interval}{Seconds between status polling requests (default 15, enforced >= 10s per NCBI QBlast policy).}
 
 \item{max_poll_time}{Maximum seconds to wait before timing out (default 300).}
 
 \item{mock_fallback}{If TRUE, returns synthetic mock results on timeout or offline.}
 
 \item{progress_callback}{Optional callback function \code{f(msg, rid, elapsed, rtoe)} for live progress updates.}
+
+\item{tool}{Tool identifier sent to NCBI QBlast (default "pharos").}
+
+\item{email}{Contact email sent to NCBI QBlast (default "dalton@kutzen.org").}
+
+\item{megablast}{Logical; for \code{blastn}, use Megablast (default TRUE, matching NCBI web BLAST).}
 }
 \value{
 A data.frame of BLAST hit alignments with columns:

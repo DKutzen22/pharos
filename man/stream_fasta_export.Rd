@@ -9,7 +9,10 @@ stream_fasta_export(
   phage_ids,
   seq_type = c("aa", "nt"),
   output_file,
-  chunk_size = 500
+  chunk_size = 500,
+  phrog_category = NULL,
+  phrog_id = NULL,
+  product_query = NULL
 )
 }
 \arguments{
@@ -22,6 +25,12 @@ stream_fasta_export(
 \item{output_file}{Path to the destination FASTA output file.}
 
 \item{chunk_size}{Number of feature records to fetch and write per streaming batch (default: 500).}
+
+\item{phrog_category}{Optional character vector of PHROG categories to filter by.}
+
+\item{phrog_id}{Optional character vector of PHROG IDs to filter by.}
+
+\item{product_query}{Optional case-insensitive substring filter for \code{product}.}
 }
 \value{
 Invisibly returns the destination \code{output_file} path.

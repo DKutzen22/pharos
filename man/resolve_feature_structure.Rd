@@ -16,7 +16,10 @@ resolve_feature_structure(
   use_cache = TRUE,
   fold_endpoint = NULL,
   fold_cmd = NULL,
-  allow_remote = TRUE
+  allow_remote = TRUE,
+  phold_hit_id = NULL,
+  annotation_notes = NULL,
+  preferred_source = c("auto", "pdb", "esmfold")
 )
 }
 \arguments{
@@ -43,6 +46,14 @@ resolve_feature_structure(
 \item{fold_cmd}{Character or NULL. Optional local folding CLI command (defaults to \code{PHAROS_FOLD_CMD}).}
 
 \item{allow_remote}{Logical. Whether to query remote public databases (AlphaFold DB, UniProt, RCSB PDB, ESMFold) when no local model is found (default TRUE).}
+
+\item{phold_hit_id}{Character or NULL. Optional Phold structural hit ID (PDB ID, UniProt/AlphaFold accession, or BFVD/Foldseek ID).}
+
+\item{annotation_notes}{Character or NULL. Optional annotation notes that may contain structural hit IDs.}
+
+\item{preferred_source}{Character. Resolution strategy: \code{"auto"} (default, local -> homologs -> folding),
+\code{"pdb"} (local and RCSB/UniProt/AlphaFold homologs only; skip folding), or
+\code{"esmfold"} (local/cache and de novo folding only; skip remote homolog lookups).}
 }
 \value{
 A list with fields:
@@ -53,6 +64,8 @@ A list with fields:
 \item{data}{Character: direct file content string, data URL, or remote CDN URL.}
 \item{label}{Character: human-readable label / accession / description.}
 \item{error}{Character or NULL: message if resolution failed or not found.}
+\item{has_aa_for_fold}{Logical: TRUE if \code{aa_seq} is 20-400 aa (eligible for ESMFold API).}
+\item{esmfold_skipped_reason}{Character or NULL: explanation when ESMFold is skipped or ineligible.}
 }
 \description{
 Attempts to locate or fetch a 3D coordinate model (.pdb / .cif) for a phage genomic

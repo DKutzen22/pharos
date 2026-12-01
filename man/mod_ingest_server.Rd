@@ -4,12 +4,14 @@
 \alias{mod_ingest_server}
 \title{Data Ingestion Shiny Module Server}
 \usage{
-mod_ingest_server(id, pool)
+mod_ingest_server(id, pool, pipeline_prep = NULL)
 }
 \arguments{
 \item{id}{Module namespace id.}
 
 \item{pool}{SQLite database pool.}
+
+\item{pipeline_prep}{Optional reactiveVal carrying pre-populated \code{phage_id} and \code{fasta_path} from the Phage Catalog.}
 }
 \value{
 A reactive value invalidation trigger for sibling modules.

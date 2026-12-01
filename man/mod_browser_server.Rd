@@ -9,7 +9,8 @@ mod_browser_server(
   pool,
   refresh_trigger = NULL,
   selected_phage_id_init = NULL,
-  selected_locus_tag_init = NULL
+  selected_locus_tag_init = NULL,
+  pipeline_prep = NULL
 )
 }
 \arguments{
@@ -22,6 +23,8 @@ mod_browser_server(
 \item{selected_phage_id_init}{Optional initial phage ID to select.}
 
 \item{selected_locus_tag_init}{Optional initial locus tag to select.}
+
+\item{pipeline_prep}{Optional reactiveVal for passing pre-populated FASTA data to Import & Pipelines.}
 }
 \value{
 Reactive list with selected_phage_id, features_data, selected_locus_tag,
