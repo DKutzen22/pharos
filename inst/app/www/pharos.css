@@ -1164,3 +1164,22 @@ table.table tr.table-primary-subtle>*:first-child {
 .gosling-context-fit [id$="inspector_micro_viz"] > div {
   min-height: 320px !important;
 }
+
+.pharos-console-drawer {
+  background-color: #0f172a;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+}
+
+.pharos-console-drawer pre,
+.pharos-console-drawer .shiny-text-output {
+  background-color: transparent !important;
+  color: #e2e8f0 !important;
+  border: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: inherit;
+  line-height: 1.45;
+}

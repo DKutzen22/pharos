@@ -167,8 +167,8 @@ mod_ingest_ui <- function(id) {
                 class = "mt-4",
                 shiny::tags$label(class = "form-label fw-bold", "Execution Console & Milestone Logs"),
                 shiny::div(
-                  class = "p-3 rounded bg-dark text-light font-monospace",
-                  style = "height: 220px; overflow-y: auto; font-size: 0.85rem; border: 1px solid #334155;",
+                  class = "p-3 rounded font-monospace pharos-console-drawer",
+                  style = "height: 220px; overflow-y: auto; font-size: 0.85rem;",
                   shiny::verbatimTextOutput(ns("pipeline_live_logs"))
                 )
               )
