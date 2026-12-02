@@ -669,8 +669,12 @@ start_phantom_job <- function(isolate_id,
     conda_candidates <- c(
       file.path(home_dir, ".local", "bin", "phantom"),
       Sys.glob(file.path(home_dir, c("miniforge3", "miniconda3", "mambaforge", "anaconda3", ".conda"), "envs", c("phantom_env", "snakemake"), "bin", "phantom")),
+      Sys.glob(file.path(home_dir, "opt", c("miniforge3", "miniconda3", "anaconda3"), "envs", c("phantom_env", "snakemake"), "bin", "phantom")),
       Sys.glob("/opt/homebrew/Caskroom/miniforge/base/envs/*/bin/phantom"),
-      Sys.glob("/opt/homebrew/Caskroom/miniconda/base/envs/*/bin/phantom")
+      Sys.glob("/opt/homebrew/Caskroom/miniconda/base/envs/*/bin/phantom"),
+      Sys.glob("/opt/miniforge3/envs/*/bin/phantom"),
+      Sys.glob("/opt/miniconda3/envs/*/bin/phantom"),
+      Sys.glob("/opt/anaconda3/envs/*/bin/phantom")
     )
     conda_phantom <- { hits <- conda_candidates[file.exists(conda_candidates)]; if (length(hits) > 0) hits[1] else "" }
     win_conda_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniconda3", "envs", "snakemake", "Scripts", "phantom.exe")
@@ -694,8 +698,12 @@ start_phantom_job <- function(isolate_id,
       py_candidates <- c(
         if (!is.null(phantom_root) && nzchar(phantom_root)) file.path(phantom_root, ".venv", "bin", "python") else character(0),
         Sys.glob(file.path(home_dir, c("miniforge3", "miniconda3", "mambaforge", "anaconda3", ".conda"), "envs", c("phantom_env", "snakemake"), "bin", "python")),
+        Sys.glob(file.path(home_dir, "opt", c("miniforge3", "miniconda3", "anaconda3"), "envs", c("phantom_env", "snakemake"), "bin", "python")),
         Sys.glob("/opt/homebrew/Caskroom/miniforge/base/envs/*/bin/python"),
         Sys.glob("/opt/homebrew/Caskroom/miniconda/base/envs/*/bin/python"),
+        Sys.glob("/opt/miniforge3/envs/*/bin/python"),
+        Sys.glob("/opt/miniconda3/envs/*/bin/python"),
+        Sys.glob("/opt/anaconda3/envs/*/bin/python"),
         Sys.which("python3"),
         Sys.which("python")
       )
