@@ -76,10 +76,13 @@ mod_comparative_ui <- function(id) {
             )
           ),
           bslib::card_body(
-            shinycssloaders::withSpinner(
-              shiny::plotOutput(ns("comparative_plot"), height = "560px"),
-              type = 4,
-              color = "#0284c7"
+            shiny::tags$div(
+              class = "w-100",
+              shinycssloaders::withSpinner(
+                shiny::plotOutput(ns("comparative_plot"), height = "560px"),
+                type = 4,
+                color = "#0284c7"
+              )
             )
           )
         )
