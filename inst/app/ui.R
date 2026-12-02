@@ -64,7 +64,24 @@ ui <- bslib::page_navbar(
     ),
     shiny::tags$script(
       src = "https://cdn.jsdelivr.net/npm/pdbe-molstar@3.12.0/build/pdbe-molstar-plugin.js"
-    )
+    ),
+    shiny::tags$script(shiny::HTML("
+      $(document).on('shiny:connected', function() {
+        if (!window._pharosCloseHandlerRegistered) {
+          window._pharosCloseHandlerRegistered = true;
+          Shiny.addCustomMessageHandler('pharos-close-tab', function(msg) {
+            try { window.open('', '_self', ''); } catch (e) {}
+            try { window.close(); } catch (e) {}
+            setTimeout(function() {
+              if (!window.closed && document.body) {
+                var text = (msg && msg.message) ? msg.message : 'Pharos has stopped. You may close this tab.';
+                document.body.innerHTML = '<div style=\"display:flex;align-items:center;justify-content:center;min-height:100vh;font-family:Inter,sans-serif;background:#f8fafc;color:#334155;\"><div style=\"text-align:center;padding:2rem;border:1px solid #e2e8f0;border-radius:8px;background:#fff;\"><h4 style=\"margin:0 0 0.5rem 0;color:#0f172a;\">Pharos</h4><p style=\"margin:0;color:#64748b;\">' + text + '</p></div></div>';
+              }
+            }, 250);
+          });
+        }
+      });
+    "))
   ),
 
   # WORKBENCH PANEL 1: Phage Catalog, Features Browser & Protein Inspector Workflow

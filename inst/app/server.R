@@ -225,10 +225,20 @@ server <- function(input, output, session) {
       if (!is.null(res)) {
         shiny::removeModal()
         if (identical(res$status, "scheduled")) {
-          shiny::showNotification("Update scheduled! Closing Pharos so Windows can replace loaded package files...", type = "message", duration = 4, session = session)
-          shiny::stopApp()
+          shiny::showNotification("Update scheduled! Restarting Pharos...", type = "message", duration = 4, session = session)
+          session$sendCustomMessage("pharos-close-tab", list(message = "Pharos is updating and will reopen in a new tab shortly."))
         } else {
-          shiny::showNotification("Pharos updated! Restart the app to load the new version.", type = "message", duration = 8, session = session)
+          shiny::showNotification("Pharos updated! Restarting...", type = "message", duration = 4, session = session)
+          if (exists("schedule_pharos_restart", mode = "function")) {
+            schedule_pharos_restart(delay_sec = 2, launch.browser = TRUE)
+          }
+          session$sendCustomMessage("pharos-close-tab", list(message = "Pharos updated and is restarting in a new tab."))
+        }
+        if (requireNamespace("later", quietly = TRUE)) {
+          later::later(function() tryCatch(shiny::stopApp(), error = function(e) NULL), delay = 0.3)
+        } else {
+          Sys.sleep(0.3)
+          shiny::stopApp()
         }
       }
     })
@@ -236,8 +246,14 @@ server <- function(input, output, session) {
 
   # --- Explicit Quit Button & Auto-Stop on Last Session Close ---
   shiny::observeEvent(input$btn_quit_app, {
-    shiny::showNotification("Shutting down Pharos server. You may close this tab.", type = "message", duration = 3, session = session)
-    shiny::stopApp()
+    shiny::showNotification("Shutting down Pharos server...", type = "message", duration = 2, session = session)
+    session$sendCustomMessage("pharos-close-tab", list(message = "Pharos server stopped. You may close this tab."))
+    if (requireNamespace("later", quietly = TRUE)) {
+      later::later(function() tryCatch(shiny::stopApp(), error = function(e) NULL), delay = 0.25)
+    } else {
+      Sys.sleep(0.25)
+      shiny::stopApp()
+    }
   })
 
   session$onSessionEnded(function() {

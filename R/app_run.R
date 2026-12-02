@@ -163,7 +163,7 @@ update_pharos <- function(repo = "DKutzen22/pharos",
     rscript_bin <- file.path(R.home("bin"), "Rscript.exe")
     if (!file.exists(rscript_bin)) rscript_bin <- "Rscript"
     expr <- sprintf(
-      'Sys.sleep(2); tryCatch(pak::pak("%s", upgrade = FALSE, ask = FALSE), error = function(e) pak::pak("%s", upgrade = FALSE, ask = FALSE))',
+      'Sys.sleep(2); tryCatch(pak::pak("%s", upgrade = FALSE, ask = FALSE), error = function(e) pak::pak("%s", upgrade = FALSE, ask = FALSE)); pharos::run_pharos_app(launch.browser = TRUE)',
       target, repo
     )
     if (requireNamespace("processx", quietly = TRUE)) {
@@ -190,4 +190,20 @@ update_pharos <- function(repo = "DKutzen22/pharos",
   }
 
   list(status = "updated", target = target)
+}
+
+schedule_pharos_restart <- function(delay_sec = 2, launch.browser = TRUE) {
+  rscript_bin <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript")
+  if (!file.exists(rscript_bin)) rscript_bin <- "Rscript"
+  expr <- sprintf(
+    "Sys.sleep(%s); pharos::run_pharos_app(launch.browser = %s)",
+    as.numeric(delay_sec),
+    if (isTRUE(launch.browser)) "TRUE" else "FALSE"
+  )
+  if (requireNamespace("processx", quietly = TRUE)) {
+    processx::process$new(rscript_bin, args = c("-e", expr), cleanup = FALSE, cleanup_tree = FALSE)
+  } else {
+    system2(rscript_bin, args = c("-e", shQuote(expr)), wait = FALSE)
+  }
+  invisible(TRUE)
 }

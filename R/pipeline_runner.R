@@ -196,6 +196,7 @@ detect_phantom_installation <- function(phantom_root = NULL,
     file.path(Sys.getenv("HOME"), "projects", "phage", "phantom"),
     here::here("..", "phantom"),
     here::here("phantom"),
+    file.path(Sys.getenv("HOME"), ".local", "share", "pharos", "phantom"),
     file.path(Sys.getenv("HOME"), ".local", "share", "phantom"),
     file.path(tools::R_user_dir("pharos", which = "data"), "phantom")
   )
@@ -364,6 +365,9 @@ install_phantom_from_github <- function(repo = "DKutzen22/phantom",
 
   target_dir <- if (!is.null(install_dir) && nzchar(trimws(install_dir))) {
     trimws(install_dir)
+  } else if (!identical(.Platform$OS.type, "windows")) {
+    # Avoid spaces in macOS ~/Library/Application Support/... which break conda/snakemake/bioinfo tools
+    file.path(Sys.getenv("HOME"), ".local", "share", "pharos", "phantom")
   } else {
     file.path(tools::R_user_dir("pharos", which = "data"), "phantom")
   }
@@ -483,13 +487,15 @@ start_phantom_job <- function(isolate_id,
     phantom_root <- det$phantom_root
   }
 
-  # 2. Resolve run directory
+  # 2. Resolve run directory (prefer space-free path on macOS/Linux)
   if (is.null(output_root) || !nzchar(output_root)) {
     runs_candidate <- file.path(Sys.getenv("HOME"), "projects", "phage", "runs")
     if (dir.exists(runs_candidate)) {
       output_root <- runs_candidate
-    } else if (!is.null(phantom_root) && nzchar(phantom_root)) {
+    } else if (!is.null(phantom_root) && nzchar(phantom_root) && !grepl("\\s", phantom_root)) {
       output_root <- file.path(phantom_root, "Output")
+    } else if (!identical(.Platform$OS.type, "windows")) {
+      output_root <- file.path(Sys.getenv("HOME"), ".local", "share", "pharos", "runs")
     } else {
       output_root <- file.path(tools::R_user_dir("pharos", which = "data"), "runs")
     }
@@ -736,6 +742,7 @@ start_phantom_job <- function(isolate_id,
     if (is.null(cur_path) || is.na(cur_path)) cur_path <- ""
     exec_env[["PATH"]] <- paste(c(extra_bins, cur_path), collapse = .Platform$path.sep)
   }
+  exec_env[["PYTHONUNBUFFERED"]] <- "1"
 
   # 6. Spawn detached process so closing browser/UI does not abort long runs
   proc <- tryCatch({

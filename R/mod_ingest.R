@@ -821,19 +821,26 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
     # Polling Timer for Active Pipeline Job
     shiny::observe({
       job <- active_job()
-      if (is.null(job)) return()
+      if (is.null(job) || !identical(job$status, "running")) return()
 
-      # If running, poll every 1000 ms
-      if (job$status == "running") {
-        shiny::invalidateLater(1000, session)
-        updated_job <- poll_phantom_job(job)
+      shiny::invalidateLater(1000, session)
+      cur_job <- shiny::isolate(active_job())
+      if (is.null(cur_job) || !identical(cur_job$status, "running")) return()
+
+      updated_job <- poll_phantom_job(cur_job)
+
+      # Update Live Logs (strip ANSI color codes for clean drawer rendering)
+      logs <- read_job_log_tail(updated_job, n_lines = 60)
+      if (length(logs) > 0) {
+        clean_logs <- gsub("\033\\[[0-9;]*[A-Za-z]", "", logs)
+        live_log_text(paste(clean_logs, collapse = "\n"))
+      }
+
+      if (!identical(updated_job$status, cur_job$status) ||
+          !identical(updated_job$current_stage, cur_job$current_stage) ||
+          !identical(updated_job$progress, cur_job$progress)) {
         active_job(updated_job)
-
-        # Update Live Logs
-        logs <- read_job_log_tail(updated_job, n_lines = 40)
-        if (length(logs) > 0) {
-          live_log_text(paste(logs, collapse = "\n"))
-        }
+      }
 
         # Check for completion
         if (updated_job$status == "completed" && !isTRUE(updated_job$ingested)) {
@@ -870,7 +877,6 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
             text = sprintf("PHANTOM execution failed for isolate '%s'. Inspect the log console below.", updated_job$isolate_id)
           ))
         }
-      }
     })
 
     output$pipeline_live_logs <- shiny::renderText({
