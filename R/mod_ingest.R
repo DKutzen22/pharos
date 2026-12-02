@@ -874,7 +874,7 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
         } else if (updated_job$status == "failed") {
           status_msg(list(
             type = "danger",
-            text = sprintf("PHANTOM execution failed for isolate '%s'. Inspect the log console below.", updated_job$isolate_id)
+            text = sprintf("PHANTOM execution failed for isolate '%s'. Inspect the log console above.", updated_job$isolate_id)
           ))
         }
     })

@@ -244,6 +244,16 @@ detect_phantom_installation <- function(phantom_root = NULL,
     py
   }
 
+  if (has_cli && nzchar(exec_path)) {
+    cli_ok <- tryCatch({
+      rc <- suppressWarnings(system2(exec_path, "--version", stdout = FALSE, stderr = FALSE))
+      identical(as.integer(rc), 0L)
+    }, error = function(e) FALSE)
+    if (!isTRUE(cli_ok)) {
+      has_cli <- FALSE
+    }
+  }
+
   if (!has_cli && !has_root) {
     return(list(
       installed = FALSE,
