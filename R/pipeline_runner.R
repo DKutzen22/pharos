@@ -410,12 +410,17 @@ install_phantom_from_github <- function(repo = "DKutzen22/phantom",
   if (!identical(.Platform$OS.type, "windows") && file.exists(install_script)) {
     bash_exec <- Sys.which("bash")
     if (!nzchar(bash_exec)) bash_exec <- "/bin/bash"
-    rc <- suppressWarnings(system2(
+    out <- suppressWarnings(system2(
       bash_exec,
-      c(shQuote(install_script), "--dir", shQuote(target_dir), "--skip-download")
+      c(shQuote(install_script), "--dir", shQuote(target_dir), "--skip-download"),
+      stdout = TRUE,
+      stderr = TRUE
     ))
+    rc <- attr(out, "status")
+    if (is.null(rc)) rc <- 0L
     if (!identical(as.integer(rc), 0L)) {
-      stop("PHANTOM setup script failed (exit status ", rc, ").")
+      tail_msg <- paste(utils::tail(out, 15), collapse = "\n")
+      stop("PHANTOM setup script failed (exit status ", rc, "):\n", tail_msg)
     }
   } else {
     py_exec <- Sys.which("python3")
@@ -663,12 +668,9 @@ start_phantom_job <- function(isolate_id,
     home_dir <- Sys.getenv("HOME")
     conda_candidates <- c(
       file.path(home_dir, ".local", "bin", "phantom"),
-      file.path(home_dir, "miniconda3", "envs", "phantom_env", "bin", "phantom"),
-      file.path(home_dir, "miniconda3", "envs", "snakemake", "bin", "phantom"),
-      file.path(home_dir, "miniforge3", "envs", "phantom_env", "bin", "phantom"),
-      file.path(home_dir, "miniforge3", "envs", "snakemake", "bin", "phantom"),
-      file.path(home_dir, "mambaforge", "envs", "phantom_env", "bin", "phantom"),
-      file.path(home_dir, "mambaforge", "envs", "snakemake", "bin", "phantom")
+      Sys.glob(file.path(home_dir, c("miniforge3", "miniconda3", "mambaforge", "anaconda3", ".conda"), "envs", c("phantom_env", "snakemake"), "bin", "phantom")),
+      Sys.glob("/opt/homebrew/Caskroom/miniforge/base/envs/*/bin/phantom"),
+      Sys.glob("/opt/homebrew/Caskroom/miniconda/base/envs/*/bin/phantom")
     )
     conda_phantom <- { hits <- conda_candidates[file.exists(conda_candidates)]; if (length(hits) > 0) hits[1] else "" }
     win_conda_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniconda3", "envs", "snakemake", "Scripts", "phantom.exe")
@@ -689,10 +691,16 @@ start_phantom_job <- function(isolate_id,
     } else if (nzchar(unix_venv_phantom) && file.exists(unix_venv_phantom)) {
       executable <- unix_venv_phantom
     } else {
-      py_exec <- Sys.which("python3")
-      if (!nzchar(py_exec)) py_exec <- Sys.which("python")
-      if (!nzchar(py_exec)) py_exec <- "python"
-      executable <- py_exec
+      py_candidates <- c(
+        if (!is.null(phantom_root) && nzchar(phantom_root)) file.path(phantom_root, ".venv", "bin", "python") else character(0),
+        Sys.glob(file.path(home_dir, c("miniforge3", "miniconda3", "mambaforge", "anaconda3", ".conda"), "envs", c("phantom_env", "snakemake"), "bin", "python")),
+        Sys.glob("/opt/homebrew/Caskroom/miniforge/base/envs/*/bin/python"),
+        Sys.glob("/opt/homebrew/Caskroom/miniconda/base/envs/*/bin/python"),
+        Sys.which("python3"),
+        Sys.which("python")
+      )
+      py_hits <- py_candidates[nzchar(py_candidates) & file.exists(py_candidates)]
+      executable <- if (length(py_hits) > 0) py_hits[1] else "python3"
       cli_mod <- if (file.exists(file.path(proc_wd, "UI", "cli.py"))) "UI.cli" else "phantom.UI.cli"
       args <- c("-m", cli_mod, args)
     }
@@ -703,8 +711,14 @@ start_phantom_job <- function(isolate_id,
   extra_bins <- c(
     dirname(executable),
     file.path(Sys.getenv("HOME"), ".local", "bin"),
-    Sys.glob(file.path(Sys.getenv("HOME"), c("miniforge3", "miniconda3", "mambaforge", "anaconda3"), "envs", "*", "bin")),
+    Sys.glob(file.path(Sys.getenv("HOME"), c("miniforge3", "miniconda3", "mambaforge", "anaconda3", ".conda"), "envs", "*", "bin")),
     file.path(Sys.getenv("HOME"), c("miniforge3", "miniconda3", "mambaforge", "anaconda3"), "bin"),
+    Sys.glob("/opt/homebrew/Caskroom/miniforge/base/envs/*/bin"),
+    "/opt/homebrew/Caskroom/miniforge/base/bin",
+    Sys.glob("/opt/homebrew/Caskroom/miniconda/base/envs/*/bin"),
+    "/opt/homebrew/Caskroom/miniconda/base/bin",
+    Sys.glob("/opt/anaconda3/envs/*/bin"),
+    "/opt/anaconda3/bin",
     "/opt/homebrew/bin",
     "/usr/local/bin"
   )
