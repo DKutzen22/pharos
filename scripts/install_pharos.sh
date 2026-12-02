@@ -126,6 +126,7 @@ EOF
   <key>CFBundleIdentifier</key><string>org.kutzen.pharos</string>
   <key>CFBundleExecutable</key><string>Pharos</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSUIElement</key><true/>
 ${ICON_PLIST_ENTRY}
 </dict>
 </plist>

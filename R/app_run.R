@@ -32,11 +32,43 @@ run_pharos_app <- function(db_path = NULL,
     Sys.setenv(PHAROS_DB_PATH = normalizePath(db_path, mustWork = FALSE))
   }
 
-  shiny::runApp(
-    appDir = app_dir,
-    host = host,
-    port = port,
-    launch.browser = launch.browser
+  # If Pharos (or another HTTP server) is already listening on host:port,
+  # open the browser to the existing instance instead of crashing.
+  url <- sprintf("http://%s:%d", host, as.integer(port))
+  already_up <- tryCatch({
+    httr::GET(url, httr::timeout(1))
+    TRUE
+  }, error = function(e) FALSE)
+
+  if (already_up) {
+    if (isTRUE(launch.browser)) {
+      utils::browseURL(url)
+    }
+    return(invisible(NULL))
+  }
+
+  tryCatch(
+    shiny::runApp(
+      appDir = app_dir,
+      host = host,
+      port = port,
+      launch.browser = launch.browser
+    ),
+    error = function(e) {
+      msg <- conditionMessage(e)
+      if (grepl("address already in use", msg, ignore.case = TRUE) &&
+          requireNamespace("httpuv", quietly = TRUE)) {
+        fallback_port <- httpuv::randomPort()
+        shiny::runApp(
+          appDir = app_dir,
+          host = host,
+          port = fallback_port,
+          launch.browser = launch.browser
+        )
+      } else {
+        stop(e)
+      }
+    }
   )
 }
 
