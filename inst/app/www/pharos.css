@@ -1152,14 +1152,15 @@ table.table tr.table-primary-subtle>*:first-child {
 
 .gosling-context-fit,
 .gosling-context-fit .shiny-gosling,
-.gosling-context-fit .gosling-component {
+.gosling-context-fit [id$="inspector_micro_viz"],
+.gosling-context-fit [id$="inspector_micro_viz"] > div {
   width: 100% !important;
   max-width: 100% !important;
-  overflow: hidden !important;
+  overflow: visible !important;
 }
 
-.gosling-context-fit canvas,
-.gosling-context-fit svg {
-  max-width: 100% !important;
-  height: auto !important;
+.gosling-context-fit .shiny-gosling,
+.gosling-context-fit [id$="inspector_micro_viz"],
+.gosling-context-fit [id$="inspector_micro_viz"] > div {
+  min-height: 320px !important;
 }

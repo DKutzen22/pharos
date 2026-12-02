@@ -247,7 +247,7 @@ server <- function(input, output, session) {
         if (.pharos_session_state$active_count <= 0L) {
           tryCatch(shiny::stopApp(), error = function(e) NULL)
         }
-      }, delay = 3)
+      }, delay = 10)
     }
   })
 }

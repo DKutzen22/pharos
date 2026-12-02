@@ -3,7 +3,8 @@
 
 ui <- bslib::page_navbar(
   id = "navbar_id",
-  title = shiny::tagList(
+  title = shiny::tags$span(
+    class = "d-inline-flex align-items-center gap-2",
     # Minimalist Inline SVG Lighthouse / Fresnel Beam Logo
     shiny::HTML('<svg class="pharos-brand-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M12 2L4 21h16L12 2z"/>
