@@ -9,7 +9,8 @@
 mod_browser_ui <- function(id) {
   ns <- shiny::NS(id)
 
-  shiny::tagList(
+  shiny::tags$div(
+    class = "pharos-browser-root",
     if (requireNamespace("shiny.gosling", quietly = TRUE)) shiny.gosling::use_gosling(),
     bslib::navset_hidden(
       id = ns("browser_tabs"),
@@ -116,10 +117,13 @@ mod_browser_ui <- function(id) {
           ),
           bslib::card_body(
             class = "p-0",
-            shinycssloaders::withSpinner(
-              DT::dataTableOutput(ns("phages_table")),
-              type = 4,
-              color = "#0284c7"
+            shiny::tags$div(
+              class = "w-100",
+              shinycssloaders::withSpinner(
+                DT::dataTableOutput(ns("phages_table")),
+                type = 4,
+                color = "#0284c7"
+              )
             )
           )
         )
@@ -249,10 +253,13 @@ mod_browser_ui <- function(id) {
           ),
           bslib::card_body(
             class = "p-0",
-            shinycssloaders::withSpinner(
-              DT::dataTableOutput(ns("features_table")),
-              type = 4,
-              color = "#0284c7"
+            shiny::tags$div(
+              class = "w-100",
+              shinycssloaders::withSpinner(
+                DT::dataTableOutput(ns("features_table")),
+                type = 4,
+                color = "#0284c7"
+              )
             )
           )
         ),
@@ -911,10 +918,15 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         ))
       }
 
-      gseq <- tryCatch(
-        load_phage_genome_seq(pool, df$phage_id[1]),
-        error = function(e) NULL
+      alt_summary_df <- tryCatch(
+        query_phage_alt_start_summary(pool, df$phage_id[1]),
+        error = function(e) data.frame(feature_id = integer(0), n_alt = integer(0), has_upstream = integer(0))
       )
+      alt_summary_map <- if (nrow(alt_summary_df) > 0) {
+        stats::setNames(seq_len(nrow(alt_summary_df)), as.character(alt_summary_df$feature_id))
+      } else {
+        integer(0)
+      }
 
       # Query tool disagreement among pharokka, phold, phynteny (suppress if curated or manual primary choice exists)
       annot_disagree_ids <- tryCatch({
@@ -963,30 +975,11 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         has_longer_alt <- FALSE
 
         if (!is.na(ft) && ft == "CDS") {
-          nt_i <- df$nt_seq[i]
-          s_i <- df$start_pos[i]
-          e_i <- df$end_pos[i]
-          st_i <- df$strand[i]
-          if (!is.null(nt_i) && !is.na(nt_i) && !is.na(s_i) && !is.na(e_i) && !is.na(st_i)) {
-            alt_df <- tryCatch(
-              find_alternative_starts(
-                nt_seq = nt_i,
-                current_start = s_i,
-                current_end = e_i,
-                strand = st_i,
-                genome_seq = gseq
-              ),
-              error = function(e) data.frame()
-            )
-            if (is.data.frame(alt_df) && nrow(alt_df) > 0) {
-              n_alt <- sum(!alt_df$is_current)
-              curr_rows <- alt_df[alt_df$is_current, , drop = FALSE]
-              if (nrow(curr_rows) > 0 && !is.na(curr_rows$protein_len[1])) {
-                curr_len <- curr_rows$protein_len[1]
-                longer_rows <- alt_df[!alt_df$is_current & !is.na(alt_df$protein_len) & alt_df$protein_len > curr_len, , drop = FALSE]
-                has_longer_alt <- nrow(longer_rows) > 0
-              }
-            }
+          fid_key <- as.character(df$feature_id[i])
+          if (fid_key %in% names(alt_summary_map)) {
+            row_idx <- alt_summary_map[[fid_key]]
+            n_alt <- as.integer(alt_summary_df$n_alt[row_idx])
+            has_longer_alt <- isTRUE(alt_summary_df$has_upstream[row_idx] > 0L)
           }
           alt_starts_col[i] <- if (n_alt > 0L) {
             sprintf("<span class='badge badge-soft-info'>Yes (%d)</span>", n_alt)
@@ -1302,24 +1295,34 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
       structure_esmfold_reason(NULL)
     }, ignoreNULL = FALSE)
 
-    # Alternative starts for current inspector feature
+    # Alternative starts for current inspector feature (persisted in SQLite)
     alt_starts_data <- shiny::reactive({
       f <- inspector_feature()
       if (is.null(f)) return(data.frame())
 
-      nt <- if (!is.null(f$nt_seq) && !is.na(f$nt_seq)) f$nt_seq else ""
-      gseq <- tryCatch(
-        load_phage_genome_seq(pool, f$phage_id),
-        error = function(e) NULL
+      res <- tryCatch(
+        query_feature_alternative_starts(pool, f$feature_id),
+        error = function(e) data.frame()
       )
-      find_alternative_starts(
-        nt_seq = nt,
-        current_start = f$start_pos,
-        current_end = f$end_pos,
-        strand = f$strand,
-        genome_seq = gseq,
-        window_bp = Inf
-      )
+      if (!is.data.frame(res) || nrow(res) == 0) {
+        nt <- if (!is.null(f$nt_seq) && !is.na(f$nt_seq)) f$nt_seq else ""
+        gseq <- tryCatch(
+          load_phage_genome_seq(pool, f$phage_id),
+          error = function(e) NULL
+        )
+        res <- find_alternative_starts(
+          nt_seq = nt,
+          current_start = f$start_pos,
+          current_end = f$end_pos,
+          strand = f$strand,
+          genome_seq = gseq,
+          window_bp = Inf
+        )
+      }
+      if (is.data.frame(res) && nrow(res) > 0) {
+        res <- res[order(-res$protein_len, -res$offset_bp), , drop = FALSE]
+      }
+      res
     })
 
     # Focused Micro-Track Gosling view for Protein Inspector
@@ -1347,13 +1350,25 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         error = function(e) data.frame()
       )
 
+      micro_w <- session$clientData[[paste0("output_", session$ns("inspector_micro_viz"), "_width")]]
+      body_w <- session$clientData[[paste0("output_", session$ns("protein_inspector_body"), "_width")]]
+      raw_w <- if (!is.null(micro_w) && is.numeric(micro_w) && !is.na(micro_w) && micro_w > 300) {
+        micro_w
+      } else if (!is.null(body_w) && is.numeric(body_w) && !is.na(body_w) && body_w > 300) {
+        body_w - 64
+      } else {
+        1200L
+      }
+      plot_w <- max(700L, as.integer(raw_w) - 16L)
+
       build_gosling_feature_micro_track(
         feature_row = f,
         gene_predictions_df = gms_df,
         alt_starts_df = alt_starts_data(),
         genome_length = g_len,
         flank_bp = flank_bp,
-        component_id = session$ns("inspector_gosling_micro")
+        component_id = session$ns("inspector_gosling_micro"),
+        width = plot_w
       )
     })
 
@@ -1681,8 +1696,6 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
       # 4. 3D Structure & Mol* Viewer Tab
       cur_pref_src <- shiny::isolate(input$structure_preferred_source)
       if (is.null(cur_pref_src) || !nzchar(cur_pref_src)) cur_pref_src <- "auto"
-      cur_canvas_theme <- shiny::isolate(input$structure_canvas_theme)
-      if (is.null(cur_canvas_theme) || !nzchar(cur_canvas_theme)) cur_canvas_theme <- "light"
 
       tab_3d_structure <- bslib::nav_panel(
         title = shiny::div(class = "d-flex align-items-center gap-1", shiny::icon("cube"), "3D Structure"),
@@ -1692,42 +1705,26 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
           shiny::div(
             class = "d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2",
             shiny::div(
-              shiny::tags$h6(class = "mb-1 fw-bold text-main", "AlphaFold / Phold 3D Coordinate Viewer"),
-              shiny::p(class = "text-muted fs-7 mb-0", "Interactive Mol* WebGL macromolecular visualization of predicted tertiary structure.")
+              shiny::tags$h6(class = "mb-1 fw-bold text-main", "3D Protein Structure Viewer"),
+              shiny::p(class = "text-muted fs-7 mb-0", "Interactive 3D visualization from local models, structural homologs (PDB / AlphaFold), or de novo folding.")
             ),
             shiny::div(
               class = "d-flex gap-2 align-items-center flex-wrap",
               shiny::div(
-                style = "width: 210px;",
+                style = "width: 290px;",
                 shiny::selectInput(
                   inputId = session$ns("structure_preferred_source"),
                   label = NULL,
                   choices = c(
-                    "Auto" = "auto",
-                    "Homolog (PDB / AlphaFold)" = "pdb",
-                    "De novo (ESMFold)" = "esmfold"
+                    "Auto (Local -> Homologs -> ESMFold)" = "auto",
+                    "Homologs only (PDB / AlphaFold / UniProt)" = "pdb",
+                    "De novo folding only (ESMFold, 20-400 aa)" = "esmfold"
                   ),
                   selected = cur_pref_src,
-                  width = "210px"
+                  width = "290px"
                 )
               ),
-              shiny::div(
-                style = "width: 130px;",
-                shiny::selectInput(
-                  inputId = session$ns("structure_canvas_theme"),
-                  label = NULL,
-                  choices = c("Light Canvas" = "light", "Dark Canvas" = "dark"),
-                  selected = cur_canvas_theme,
-                  width = "130px"
-                )
-              ),
-              shiny::tags$a(
-                class = "btn btn-xs btn-outline-secondary d-inline-flex align-items-center gap-1",
-                href = sprintf("https://alphafold.ebi.ac.uk/search/text/%s", current_locus),
-                target = "_blank",
-                shiny::icon("external-link-alt"),
-                "AlphaFold DB"
-              )
+              shiny::uiOutput(session$ns("structure_external_link_ui"))
             )
           ),
           shiny::uiOutput(session$ns("molstar_viewer_ui"))
@@ -2019,7 +2016,8 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
               }
               btn_rw_id <- session$ns(paste0("history_rewind_", hr$history_id))
               shiny::tags$tr(
-                shiny::tags$td(class = "font-monospace fs-8 text-muted", hr$created_at),
+                shiny::tags$td(class = "font-monospace fs-8 text-muted fw-semibold", paste0("#", hr$history_id)),
+                shiny::tags$td(class = "font-monospace fs-8 text-muted", if (!is.na(hr$created_at) && nzchar(hr$created_at)) hr$created_at else "-"),
                 shiny::tags$td(shiny::tags$span(class = "badge badge-soft-primary", hr$action_type)),
                 shiny::tags$td(shiny::tags$span(class = "badge badge-soft-neutral", if (!is.na(hr$tool_source)) hr$tool_source else "-")),
                 shiny::tags$td(class = "fs-7 fw-medium", if (!is.na(hr$product)) hr$product else "-"),
@@ -2044,7 +2042,8 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
                 shiny::tags$thead(
                   class = "table-light fs-8 text-uppercase tracking-wider",
                   shiny::tags$tr(
-                    shiny::tags$th("Timestamp"),
+                    shiny::tags$th("#"),
+                    shiny::tags$th("Date / Time"),
                     shiny::tags$th("Action"),
                     shiny::tags$th("Source"),
                     shiny::tags$th("Product"),
@@ -2070,7 +2069,7 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         tab_history
       ))
 
-      shiny::tagList(
+      shiny::tags$div(
         safety_banner,
         coords_strip,
         bslib::card(
@@ -2279,6 +2278,25 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
       }
     )
 
+    output$structure_external_link_ui <- shiny::renderUI({
+      f <- inspector_feature()
+      aa_val <- if (!is.null(f) && !is.null(f$aa_seq) && !is.na(f$aa_seq)) f$aa_seq else NULL
+      pref_src <- input$structure_preferred_source
+      if (is.null(pref_src) || !nzchar(pref_src)) pref_src <- "auto"
+      ext_link <- build_structure_external_link(
+        preferred_source = pref_src,
+        res = structure_model_data(),
+        aa_seq = aa_val
+      )
+      shiny::tags$a(
+        class = "btn btn-xs btn-outline-secondary d-inline-flex align-items-center gap-1",
+        href = ext_link$url,
+        target = "_blank",
+        shiny::icon("external-link-alt"),
+        ext_link$label
+      )
+    })
+
     output$molstar_viewer_ui <- shiny::renderUI({
       f <- inspector_feature()
       current_locus <- if (!is.null(f)) f$locus_tag else "feature"
@@ -2365,13 +2383,20 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
                 shiny::icon("redo"),
                 "Retry Structure Search"
               ),
-              shiny::tags$a(
-                class = "btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-2",
-                href = sprintf("https://alphafold.ebi.ac.uk/search/text/%s", current_locus),
-                target = "_blank",
-                shiny::icon("external-link-alt"),
-                "Search AlphaFold DB"
-              )
+              {
+                ext_link <- build_structure_external_link(
+                  preferred_source = input$structure_preferred_source,
+                  res = NULL,
+                  aa_seq = if (!is.null(f$aa_seq) && !is.na(f$aa_seq)) f$aa_seq else NULL
+                )
+                shiny::tags$a(
+                  class = "btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-2",
+                  href = ext_link$url,
+                  target = "_blank",
+                  shiny::icon("external-link-alt"),
+                  ext_link$label
+                )
+              }
             )
           )
         )
@@ -2379,10 +2404,8 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         res <- structure_model_data()
         target_el_id <- paste0("molstar_viewport_", session$ns("inner"))
 
-        canvas_theme <- input$structure_canvas_theme
-        is_dark_canvas <- identical(canvas_theme, "dark")
-        bg_rgb_js <- if (is_dark_canvas) "{ r: 15, g: 23, b: 42 }" else "{ r: 248, g: 250, b: 252 }"
-        bg_css_hex <- if (is_dark_canvas) "#0f172a" else "#f8fafc"
+        bg_rgb_js <- "{ r: 248, g: 250, b: 252 }"
+        bg_css_hex <- "#f8fafc"
 
         mean_plddt <- if (identical(res$data_type, "content") && !is.null(res$data)) {
           tryCatch(compute_pdb_mean_plddt(res$data, res$format), error = function(e) NA_real_)
@@ -2619,6 +2642,9 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         NULL
       }
 
+      if (nrow(df_starts) > 0) {
+        df_starts <- df_starts[order(-df_starts$protein_len, -df_starts$offset_bp), , drop = FALSE]
+      }
       table_rows <- if (nrow(df_starts) > 0) {
         lapply(seq_len(nrow(df_starts)), function(i) {
           row <- df_starts[i, ]
@@ -2633,6 +2659,8 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
             "badge-soft-primary"
           } else if (row$rbs_quality == "Weak") {
             "badge-soft-warning"
+          } else if (row$rbs_quality == "Non-SD") {
+            "badge-soft-info"
           } else {
             "badge-soft-neutral"
           }
@@ -2708,7 +2736,7 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         NULL
       }
 
-      shiny::tagList(
+      shiny::tags$div(
         shiny::div(
           class = "row g-3 mb-4",
           shiny::div(
@@ -2745,20 +2773,27 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
           )
         ),
         bslib::card(
-          class = "mb-4 border shadow-none",
+          class = "mb-4 border shadow-none overflow-visible",
           bslib::card_header(
             class = "bg-subtle border-bottom py-2",
             shiny::div(
               class = "d-flex justify-content-between align-items-center",
-              shiny::tags$strong(class = "text-main fs-7", "Local Genomic Context (CDS, GeneMarkS & Alternative Starts)"),
+              shiny::tags$strong(
+                class = "text-main fs-7",
+                if (isTRUE(tryCatch(nrow(query_gene_predictions(pool, f$phage_id)) > 0, error = function(e) FALSE))) {
+                  "Local Genomic Context (CDS, GeneMarkS & Alternative Starts)"
+                } else {
+                  "Local Genomic Context (CDS & Alternative Starts)"
+                }
+              ),
               shiny::tags$span(class = "badge badge-soft-neutral", "\u00b1500 bp Window")
             )
           ),
           bslib::card_body(
-            class = "p-2",
+            class = "p-2 overflow-visible",
             shiny::div(
               class = "gosling-context-fit",
-              style = "width: 100%; max-width: 100%; height: auto; min-height: 180px; overflow: hidden;",
+              style = "width: 100%; max-width: 100%; height: 320px; min-height: 320px; padding-bottom: 16px; overflow: visible;",
               shiny.gosling::goslingOutput(session$ns("inspector_micro_viz"))
             )
           )
