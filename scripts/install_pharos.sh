@@ -132,6 +132,7 @@ ${ICON_PLIST_ENTRY}
 </plist>
 EOF
     touch "${APP_DIR}"
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "${APP_DIR}" >/dev/null 2>&1 || true
     echo "[Pharos] Created macOS app launcher at ${APP_DIR}"
     ;;
   Linux)

@@ -15,7 +15,10 @@ ui <- bslib::page_navbar(
       <line x1="18" y1="9" x2="22" y2="9"/>
     </svg>'),
     shiny::tags$span(class = "pharos-brand-text", "PHAROS"),
-    shiny::tags$span(class = "pharos-version-pill", "v1.2-optic")
+    shiny::tags$span(
+      class = "pharos-version-pill",
+      paste0("v", tryCatch(as.character(utils::packageVersion("pharos")), error = function(e) "0.1.0"))
+    )
   ),
   window_title = "Pharos | Scientific Genome Workbench",
   theme = bslib::bs_theme(

@@ -199,11 +199,13 @@ detect_phantom_installation <- function(phantom_root = NULL,
   resolved_root <- if (length(found_roots) > 0) normalizePath(found_roots[1], mustWork = TRUE) else NULL
 
   win_venv_phantom <- if (!is.null(resolved_root)) file.path(resolved_root, ".venv", "Scripts", "phantom.exe") else ""
+  unix_venv_phantom <- if (!is.null(resolved_root)) file.path(resolved_root, ".venv", "bin", "phantom") else ""
 
   has_cli <- nzchar(cli_path) || file.exists(conda_phantom) || file.exists(miniforge_phantom) ||
     (nzchar(win_conda_phantom) && file.exists(win_conda_phantom)) ||
     (nzchar(win_miniforge_phantom) && file.exists(win_miniforge_phantom)) ||
-    (nzchar(win_venv_phantom) && file.exists(win_venv_phantom))
+    (nzchar(win_venv_phantom) && file.exists(win_venv_phantom)) ||
+    (nzchar(unix_venv_phantom) && file.exists(unix_venv_phantom))
   has_root <- !is.null(resolved_root) && (
     file.exists(file.path(resolved_root, "workflow", "Snakefile")) ||
     dir.exists(file.path(resolved_root, "phantom"))
@@ -221,6 +223,8 @@ detect_phantom_installation <- function(phantom_root = NULL,
     win_miniforge_phantom
   } else if (nzchar(win_venv_phantom) && file.exists(win_venv_phantom)) {
     win_venv_phantom
+  } else if (nzchar(unix_venv_phantom) && file.exists(unix_venv_phantom)) {
+    unix_venv_phantom
   } else {
     py <- Sys.which("python3")
     if (!nzchar(py)) py <- Sys.which("python")
@@ -249,10 +253,15 @@ detect_phantom_installation <- function(phantom_root = NULL,
         reason = "PHANTOM directory found, but Python 3 is not installed on PATH."
       ))
     }
-    mod_ok <- tryCatch({
-      rc <- suppressWarnings(system2(py_exec, c("-c", shQuote("import phantom")), stdout = FALSE, stderr = FALSE))
-      identical(as.integer(rc), 0L)
-    }, error = function(e) FALSE)
+    has_local_ui <- file.exists(file.path(resolved_root, "UI", "cli.py"))
+    mod_ok <- if (has_local_ui) {
+      TRUE
+    } else {
+      tryCatch({
+        rc <- suppressWarnings(system2(py_exec, c("-c", shQuote("import phantom")), stdout = FALSE, stderr = FALSE))
+        identical(as.integer(rc), 0L)
+      }, error = function(e) FALSE)
+    }
     if (!isTRUE(mod_ok)) {
       return(list(
         installed = FALSE,
@@ -388,7 +397,18 @@ install_phantom_from_github <- function(repo = "DKutzen22/phantom",
   py_exec <- Sys.which("python3")
   if (!nzchar(py_exec)) py_exec <- Sys.which("python")
   if (nzchar(py_exec) && (file.exists(file.path(target_dir, "pyproject.toml")) || file.exists(file.path(target_dir, "setup.py")))) {
-    suppressWarnings(system2(py_exec, c("-m", "pip", "install", "--user", "-e", target_dir), stdout = FALSE, stderr = FALSE))
+    venv_dir <- file.path(target_dir, ".venv")
+    venv_rc <- suppressWarnings(system2(py_exec, c("-m", "venv", shQuote(venv_dir)), stdout = FALSE, stderr = FALSE))
+    venv_pip <- if (identical(.Platform$OS.type, "windows")) {
+      file.path(venv_dir, "Scripts", "pip.exe")
+    } else {
+      file.path(venv_dir, "bin", "pip")
+    }
+    if (identical(as.integer(venv_rc), 0L) && file.exists(venv_pip)) {
+      suppressWarnings(system2(venv_pip, c("install", "-e", shQuote(target_dir)), stdout = FALSE, stderr = FALSE))
+    } else {
+      suppressWarnings(system2(py_exec, c("-m", "pip", "install", "--user", "-e", shQuote(target_dir)), stdout = FALSE, stderr = FALSE))
+    }
   }
 
   list(
@@ -616,23 +636,33 @@ start_phantom_job <- function(isolate_id,
     )
     cli_path <- Sys.which("phantom")
     conda_phantom <- file.path(Sys.getenv("HOME"), "miniconda3", "envs", "snakemake", "bin", "phantom")
+    miniforge_phantom <- file.path(Sys.getenv("HOME"), "miniforge3", "envs", "snakemake", "bin", "phantom")
     win_conda_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniconda3", "envs", "snakemake", "Scripts", "phantom.exe")
+    win_miniforge_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniforge3", "envs", "snakemake", "Scripts", "phantom.exe")
     win_venv_phantom <- if (!is.null(phantom_root) && nzchar(phantom_root)) file.path(phantom_root, ".venv", "Scripts", "phantom.exe") else ""
+    unix_venv_phantom <- if (!is.null(phantom_root) && nzchar(phantom_root)) file.path(phantom_root, ".venv", "bin", "phantom") else ""
 
     if (nzchar(cli_path)) {
       executable <- cli_path
     } else if (file.exists(conda_phantom)) {
       executable <- conda_phantom
+    } else if (file.exists(miniforge_phantom)) {
+      executable <- miniforge_phantom
     } else if (nzchar(win_conda_phantom) && file.exists(win_conda_phantom)) {
       executable <- win_conda_phantom
+    } else if (nzchar(win_miniforge_phantom) && file.exists(win_miniforge_phantom)) {
+      executable <- win_miniforge_phantom
     } else if (nzchar(win_venv_phantom) && file.exists(win_venv_phantom)) {
       executable <- win_venv_phantom
+    } else if (nzchar(unix_venv_phantom) && file.exists(unix_venv_phantom)) {
+      executable <- unix_venv_phantom
     } else {
       py_exec <- Sys.which("python3")
       if (!nzchar(py_exec)) py_exec <- Sys.which("python")
       if (!nzchar(py_exec)) py_exec <- "python"
       executable <- py_exec
-      args <- c("-m", "phantom.UI.cli", args)
+      cli_mod <- if (file.exists(file.path(proc_wd, "UI", "cli.py"))) "UI.cli" else "phantom.UI.cli"
+      args <- c("-m", cli_mod, args)
     }
   }
 
