@@ -1,4 +1,4 @@
-# pharos 1.3.3
+# pharos 1.3.6
 
 * **macOS Launcher & Port Handling:** Added `LSUIElement` and `lsregister` in `scripts/install_pharos.sh` to prevent Dock bouncing, suppressed noisy terminal output during macOS install via `~/Library/Logs/pharos-install.log` and native notifications, and updated `run_pharos_app()` to open the browser to an already-running instance (or fall back to a free port) instead of failing with `address already in use`.
 * **PHANTOM Local Runner & Installer:** Updated `install_phantom_from_github()`, `detect_phantom_installation()`, and `start_phantom_job()` to use an isolated `.venv` (avoiding macOS PEP 668 `--user` pip errors) and detect `UI/cli.py` / `.venv/bin/phantom`.
