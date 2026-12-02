@@ -303,13 +303,17 @@ testthat::test_that("annotation history records curations and supports rewind", 
   testthat::expect_equal(nrow(hist_df), 2)
   testthat::expect_true(all(c("initial", "curated") %in% hist_df$action_type))
 
-  init_id <- hist_df$history_id[hist_df$action_type == "initial"][1]
+  init_row <- hist_df[hist_df$action_type == "initial", , drop = FALSE][1, ]
+  init_id <- init_row$history_id[1]
   rewind_annotation_history(pool, init_id)
 
   feats_after <- query_features_drilldown(pool, "hist_phage")
   testthat::expect_equal(feats_after$product[1], "original protein")
   hist_after <- query_annotation_history(pool, feats$feature_id[1])
   testthat::expect_equal(hist_after$action_type[1], "rewind")
+  testthat::expect_true(grepl(paste0("#", init_id), hist_after$notes[1], fixed = TRUE))
+  testthat::expect_true(grepl(init_row$created_at[1], hist_after$notes[1], fixed = TRUE))
+  testthat::expect_true(!is.na(hist_after$created_at[1]) && nzchar(hist_after$created_at[1]))
 })
 
 testthat::test_that("db_merge_phantom_phage preserves curated calls and appends history", {

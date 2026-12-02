@@ -70,16 +70,16 @@ testthat::test_that("find_alternative_starts identifies in-frame start codons an
   testthat::expect_equal(curr_row$offset_bp, 0L)
   testthat::expect_equal(curr_row$pos, curr_start)
 
-  # Upstream candidate GTG (-9 bp)
-  up_row <- starts_df[starts_df$offset_bp == -9L, ]
+  # Upstream candidate GTG (+9 bp added)
+  up_row <- starts_df[starts_df$offset_bp == 9L, ]
   testthat::expect_equal(nrow(up_row), 1)
   testthat::expect_equal(up_row$codon, "GTG")
   testthat::expect_equal(up_row$rbs_motif, "AGGAGG")
   testthat::expect_equal(up_row$rbs_quality, "Strong")
   testthat::expect_equal(up_row$protein_len, curr_row$protein_len + 3L)
 
-  # Downstream candidate TTG (+12 bp)
-  down_row <- starts_df[starts_df$offset_bp == 12L, ]
+  # Downstream candidate TTG (-12 bp removed)
+  down_row <- starts_df[starts_df$offset_bp == -12L, ]
   testthat::expect_equal(nrow(down_row), 1)
   testthat::expect_equal(down_row$codon, "TTG")
   testthat::expect_equal(down_row$protein_len, curr_row$protein_len - 4L)
@@ -234,13 +234,13 @@ testthat::test_that("find_alternative_starts performs stop-to-stop scanning beyo
     genome_seq = full_genome
   )
 
-  # Should include -105 (GTG), 0 (ATG), +105 (TTG)
-  testthat::expect_true(-105L %in% df$offset_bp)
-  testthat::expect_true(0L %in% df$offset_bp)
+  # Should include +105 (GTG, added), 0 (ATG), -105 (TTG, removed)
   testthat::expect_true(105L %in% df$offset_bp)
-  # Must NOT include blocked upstream ATG (-126) or post-stop ATG (+129)
-  testthat::expect_false(-126L %in% df$offset_bp)
-  testthat::expect_false(129L %in% df$offset_bp)
+  testthat::expect_true(0L %in% df$offset_bp)
+  testthat::expect_true(-105L %in% df$offset_bp)
+  # Must NOT include blocked upstream ATG (+126) or post-stop ATG (-129)
+  testthat::expect_false(126L %in% df$offset_bp)
+  testthat::expect_false(-129L %in% df$offset_bp)
 
   # Finite window_bp should still restrict the scan
   df_win <- find_alternative_starts(
@@ -282,15 +282,15 @@ testthat::test_that("find_alternative_starts performs stop-to-stop scanning and 
     genome_seq = genomic_top
   )
 
-  testthat::expect_true(-105L %in% df_rev$offset_bp)
-  testthat::expect_true(0L %in% df_rev$offset_bp)
   testthat::expect_true(105L %in% df_rev$offset_bp)
-  # Blocked upstream ATG before TAG (-126) and post-stop ATG (+126) excluded
-  testthat::expect_false(-126L %in% df_rev$offset_bp)
+  testthat::expect_true(0L %in% df_rev$offset_bp)
+  testthat::expect_true(-105L %in% df_rev$offset_bp)
+  # Blocked upstream ATG before TAG (+126) and post-stop ATG (-126) excluded
   testthat::expect_false(126L %in% df_rev$offset_bp)
+  testthat::expect_false(-126L %in% df_rev$offset_bp)
 
-  # Verify RBS genomic coordinates on reverse strand for GTG (-105 bp)
-  up_row <- df_rev[df_rev$offset_bp == -105L, ]
+  # Verify RBS genomic coordinates on reverse strand for GTG (+105 bp)
+  up_row <- df_rev[df_rev$offset_bp == 105L, ]
   testthat::expect_equal(up_row$rbs_motif, "AGGAGG")
   testthat::expect_false(is.na(up_row$rbs_start))
   testthat::expect_false(is.na(up_row$rbs_end))
@@ -310,7 +310,7 @@ testthat::test_that("find_alternative_starts sets NA_integer_ for rbs_start/rbs_
   )
   testthat::expect_true(all(is.na(df_cds$rbs_start)))
   testthat::expect_true(all(is.na(df_cds$rbs_end)))
-  testthat::expect_true(33L %in% df_cds$offset_bp)
+  testthat::expect_true(-33L %in% df_cds$offset_bp)
 })
 
 testthat::test_that("load_phage_genome_seq reads FASTA, GenBank, and PHANTOM directories", {
@@ -407,4 +407,57 @@ testthat::test_that("count_alternative_starts matches sum(!is_current) across fo
   # Invalid / empty inputs
   testthat::expect_identical(count_alternative_starts(NULL, 0L, 10L), 0L)
   testthat::expect_identical(count_alternative_starts("ATG", NA_integer_, 10L), 0L)
+})
+
+testthat::test_that("find_rbs_motif implements Prodigal 28-bin motif and spacer scoring", {
+  # Bin 22: AGGAG in 5-10 bp window -> Strong
+  r_aggag <- find_rbs_motif("TTTGGAGGAGAAAAAAA") # AGGAG followed by 7 A's
+  testthat::expect_equal(r_aggag$motif, "AGGAG")
+  testthat::expect_equal(r_aggag$quality, "Strong")
+  testthat::expect_equal(r_aggag$rbs_bin, 22L)
+  testthat::expect_equal(r_aggag$spacer_bin, "5-10bp")
+
+  # Bin 16: GGAG in 5-10 bp window -> Medium
+  r_ggag <- find_rbs_motif("CCCCGGAGTTTTTT") # GGAG + 6 T's
+  testthat::expect_equal(r_ggag$motif, "GGAG")
+  testthat::expect_equal(r_ggag$quality, "Medium")
+  testthat::expect_equal(r_ggag$rbs_bin, 16L)
+
+  # Bin 19: AGxAGG mismatch motif in 5-10 bp window -> Medium
+  r_mismatch <- find_rbs_motif("TTAGCAGGAAAAAAA") # AGCAGG + 7 A's
+  testthat::expect_equal(r_mismatch$motif, "AGCAGG")
+  testthat::expect_equal(r_mismatch$quality, "Medium")
+  testthat::expect_equal(r_mismatch$rbs_bin, 19L)
+
+  # Non-SD A-rich fallback (Bacteroidetes / AT-rich phage)
+  r_nonsd <- find_rbs_motif("CCCTAAAAACCCCCC") # TAAAAA + 6 C's
+  testthat::expect_equal(r_nonsd$motif, "TAAAAA")
+  testthat::expect_equal(r_nonsd$quality, "Non-SD")
+  testthat::expect_true(isTRUE(r_nonsd$is_non_sd))
+  testthat::expect_equal(r_nonsd$rbs_bin, 0L)
+})
+
+testthat::test_that("load_phage_genome_seq reads genome_seq stored in SQLite without disk file", {
+  tmp_db <- tempfile(fileext = ".sqlite")
+  on.exit(unlink(tmp_db), add = TRUE)
+  pool <- get_db_pool(db_path = tmp_db)
+  on.exit(pool::poolClose(pool), add = TRUE)
+
+  seq_val <- paste0(paste(rep("ATG", 20), collapse = ""), "TAA")
+  phage_df <- data.frame(
+    phage_id = "db_seq_phage",
+    accession = "DBSEQ01",
+    organism = "Test phage",
+    length_bp = nchar(seq_val),
+    gc_content = 0.35,
+    topology = "linear",
+    source_type = "genbank",
+    source_file = "/nonexistent/path/missing.gbk",
+    genome_seq = seq_val,
+    stringsAsFactors = FALSE
+  )
+  db_insert_phage_transaction(pool, phage_df)
+
+  loaded <- load_phage_genome_seq(pool, "db_seq_phage")
+  testthat::expect_equal(loaded, seq_val)
 })
