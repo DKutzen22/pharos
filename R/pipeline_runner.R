@@ -183,8 +183,11 @@ detect_phantom_installation <- function(phantom_root = NULL,
 
   # Local backend
   cli_path <- Sys.which("phantom")
+  local_bin_phantom <- file.path(Sys.getenv("HOME"), ".local", "bin", "phantom")
   conda_phantom <- file.path(Sys.getenv("HOME"), "miniconda3", "envs", "snakemake", "bin", "phantom")
+  conda_phantom_env <- file.path(Sys.getenv("HOME"), "miniconda3", "envs", "phantom_env", "bin", "phantom")
   miniforge_phantom <- file.path(Sys.getenv("HOME"), "miniforge3", "envs", "snakemake", "bin", "phantom")
+  miniforge_phantom_env <- file.path(Sys.getenv("HOME"), "miniforge3", "envs", "phantom_env", "bin", "phantom")
   win_conda_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniconda3", "envs", "snakemake", "Scripts", "phantom.exe")
   win_miniforge_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniforge3", "envs", "snakemake", "Scripts", "phantom.exe")
 
@@ -193,6 +196,7 @@ detect_phantom_installation <- function(phantom_root = NULL,
     file.path(Sys.getenv("HOME"), "projects", "phage", "phantom"),
     here::here("..", "phantom"),
     here::here("phantom"),
+    file.path(Sys.getenv("HOME"), ".local", "share", "phantom"),
     file.path(tools::R_user_dir("pharos", which = "data"), "phantom")
   )
   found_roots <- candidates[dir.exists(candidates)]
@@ -201,7 +205,9 @@ detect_phantom_installation <- function(phantom_root = NULL,
   win_venv_phantom <- if (!is.null(resolved_root)) file.path(resolved_root, ".venv", "Scripts", "phantom.exe") else ""
   unix_venv_phantom <- if (!is.null(resolved_root)) file.path(resolved_root, ".venv", "bin", "phantom") else ""
 
-  has_cli <- nzchar(cli_path) || file.exists(conda_phantom) || file.exists(miniforge_phantom) ||
+  has_cli <- nzchar(cli_path) || file.exists(local_bin_phantom) ||
+    file.exists(conda_phantom) || file.exists(conda_phantom_env) ||
+    file.exists(miniforge_phantom) || file.exists(miniforge_phantom_env) ||
     (nzchar(win_conda_phantom) && file.exists(win_conda_phantom)) ||
     (nzchar(win_miniforge_phantom) && file.exists(win_miniforge_phantom)) ||
     (nzchar(win_venv_phantom) && file.exists(win_venv_phantom)) ||
@@ -213,6 +219,12 @@ detect_phantom_installation <- function(phantom_root = NULL,
 
   exec_path <- if (nzchar(cli_path)) {
     cli_path
+  } else if (file.exists(local_bin_phantom)) {
+    local_bin_phantom
+  } else if (file.exists(conda_phantom_env)) {
+    conda_phantom_env
+  } else if (file.exists(miniforge_phantom_env)) {
+    miniforge_phantom_env
   } else if (file.exists(conda_phantom)) {
     conda_phantom
   } else if (file.exists(miniforge_phantom)) {
@@ -394,20 +406,33 @@ install_phantom_from_github <- function(repo = "DKutzen22/phantom",
   src_items <- list.files(extracted[1], full.names = TRUE, all.files = TRUE, no.. = TRUE)
   file.copy(src_items, target_dir, recursive = TRUE)
 
-  py_exec <- Sys.which("python3")
-  if (!nzchar(py_exec)) py_exec <- Sys.which("python")
-  if (nzchar(py_exec) && (file.exists(file.path(target_dir, "pyproject.toml")) || file.exists(file.path(target_dir, "setup.py")))) {
-    venv_dir <- file.path(target_dir, ".venv")
-    venv_rc <- suppressWarnings(system2(py_exec, c("-m", "venv", shQuote(venv_dir)), stdout = FALSE, stderr = FALSE))
-    venv_pip <- if (identical(.Platform$OS.type, "windows")) {
-      file.path(venv_dir, "Scripts", "pip.exe")
-    } else {
-      file.path(venv_dir, "bin", "pip")
+  install_script <- file.path(target_dir, "scripts", "install_phantom.sh")
+  if (!identical(.Platform$OS.type, "windows") && file.exists(install_script)) {
+    bash_exec <- Sys.which("bash")
+    if (!nzchar(bash_exec)) bash_exec <- "/bin/bash"
+    rc <- suppressWarnings(system2(
+      bash_exec,
+      c(shQuote(install_script), "--dir", shQuote(target_dir), "--skip-download")
+    ))
+    if (!identical(as.integer(rc), 0L)) {
+      stop("PHANTOM setup script failed (exit status ", rc, ").")
     }
-    if (identical(as.integer(venv_rc), 0L) && file.exists(venv_pip)) {
-      suppressWarnings(system2(venv_pip, c("install", "-e", shQuote(target_dir)), stdout = FALSE, stderr = FALSE))
-    } else {
-      suppressWarnings(system2(py_exec, c("-m", "pip", "install", "--user", "-e", shQuote(target_dir)), stdout = FALSE, stderr = FALSE))
+  } else {
+    py_exec <- Sys.which("python3")
+    if (!nzchar(py_exec)) py_exec <- Sys.which("python")
+    if (nzchar(py_exec) && (file.exists(file.path(target_dir, "pyproject.toml")) || file.exists(file.path(target_dir, "setup.py")))) {
+      venv_dir <- file.path(target_dir, ".venv")
+      venv_rc <- suppressWarnings(system2(py_exec, c("-m", "venv", shQuote(venv_dir)), stdout = FALSE, stderr = FALSE))
+      venv_pip <- if (identical(.Platform$OS.type, "windows")) {
+        file.path(venv_dir, "Scripts", "pip.exe")
+      } else {
+        file.path(venv_dir, "bin", "pip")
+      }
+      if (identical(as.integer(venv_rc), 0L) && file.exists(venv_pip)) {
+        suppressWarnings(system2(venv_pip, c("install", "-e", shQuote(target_dir)), stdout = FALSE, stderr = FALSE))
+      } else {
+        suppressWarnings(system2(py_exec, c("-m", "pip", "install", "--user", "-e", shQuote(target_dir)), stdout = FALSE, stderr = FALSE))
+      }
     }
   }
 
@@ -635,8 +660,17 @@ start_phantom_job <- function(isolate_id,
       prog_args
     )
     cli_path <- Sys.which("phantom")
-    conda_phantom <- file.path(Sys.getenv("HOME"), "miniconda3", "envs", "snakemake", "bin", "phantom")
-    miniforge_phantom <- file.path(Sys.getenv("HOME"), "miniforge3", "envs", "snakemake", "bin", "phantom")
+    home_dir <- Sys.getenv("HOME")
+    conda_candidates <- c(
+      file.path(home_dir, ".local", "bin", "phantom"),
+      file.path(home_dir, "miniconda3", "envs", "phantom_env", "bin", "phantom"),
+      file.path(home_dir, "miniconda3", "envs", "snakemake", "bin", "phantom"),
+      file.path(home_dir, "miniforge3", "envs", "phantom_env", "bin", "phantom"),
+      file.path(home_dir, "miniforge3", "envs", "snakemake", "bin", "phantom"),
+      file.path(home_dir, "mambaforge", "envs", "phantom_env", "bin", "phantom"),
+      file.path(home_dir, "mambaforge", "envs", "snakemake", "bin", "phantom")
+    )
+    conda_phantom <- { hits <- conda_candidates[file.exists(conda_candidates)]; if (length(hits) > 0) hits[1] else "" }
     win_conda_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniconda3", "envs", "snakemake", "Scripts", "phantom.exe")
     win_miniforge_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniforge3", "envs", "snakemake", "Scripts", "phantom.exe")
     win_venv_phantom <- if (!is.null(phantom_root) && nzchar(phantom_root)) file.path(phantom_root, ".venv", "Scripts", "phantom.exe") else ""
@@ -644,10 +678,8 @@ start_phantom_job <- function(isolate_id,
 
     if (nzchar(cli_path)) {
       executable <- cli_path
-    } else if (file.exists(conda_phantom)) {
+    } else if (nzchar(conda_phantom)) {
       executable <- conda_phantom
-    } else if (file.exists(miniforge_phantom)) {
-      executable <- miniforge_phantom
     } else if (nzchar(win_conda_phantom) && file.exists(win_conda_phantom)) {
       executable <- win_conda_phantom
     } else if (nzchar(win_miniforge_phantom) && file.exists(win_miniforge_phantom)) {
@@ -666,12 +698,30 @@ start_phantom_job <- function(isolate_id,
     }
   }
 
+  # Enrich PATH for GUI-launched R/Pharos sessions (macOS Finder lacks conda/homebrew PATH)
+  exec_env <- Sys.getenv()
+  extra_bins <- c(
+    dirname(executable),
+    file.path(Sys.getenv("HOME"), ".local", "bin"),
+    Sys.glob(file.path(Sys.getenv("HOME"), c("miniforge3", "miniconda3", "mambaforge", "anaconda3"), "envs", "*", "bin")),
+    file.path(Sys.getenv("HOME"), c("miniforge3", "miniconda3", "mambaforge", "anaconda3"), "bin"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin"
+  )
+  extra_bins <- unique(extra_bins[dir.exists(extra_bins)])
+  if (length(extra_bins) > 0) {
+    cur_path <- exec_env[["PATH"]]
+    if (is.null(cur_path) || is.na(cur_path)) cur_path <- ""
+    exec_env[["PATH"]] <- paste(c(extra_bins, cur_path), collapse = .Platform$path.sep)
+  }
+
   # 6. Spawn detached process so closing browser/UI does not abort long runs
   proc <- tryCatch({
     processx::process$new(
       command = executable,
       args = args,
       wd = proc_wd,
+      env = exec_env,
       stdout = log_file,
       stderr = "2>&1",
       cleanup = FALSE,
