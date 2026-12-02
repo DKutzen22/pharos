@@ -54,3 +54,9 @@
   - Resolve Phold's matched structural hit ID directly when available.
   - Add `.pdb`/`.cif` download button, pLDDT confidence legend/mean score, explicit `> 400 aa` ESMFold skip notice, homolog (RCSB PDB) vs. de novo (ESMFold) model selector, and `shiny::addResourcePath()` serving for cached structures.
   - Match viewer `idle`/`loading`/`not_found` dialog theming to Pharos's light `#f8fafc` surfaces and high-contrast slate typography, with light/dark Mol* canvas `bgColor` option.
+
+## Next: Comparative Genomics & Phage Therapy Suite (`R/mod_comparative.R`)
+- [ ] **Linear Genome & Synteny (`gggenomes`)**: Multi-phage comparison colored by standardized 10-category PHROG palette with toggleable `safety_flags` overlay (AMR, VFDB, integrase, DefenseFinder).
+- [ ] **Distance & Therapeutic Safety Heatmaps (`ComplexHeatmap`)**: ANI/Mash distance clustering/splitting alongside a phage-therapy safety screening matrix (CheckV quality/completeness, BACPHLIP lifestyle, lysogeny markers, CARD, VFDB, DefenseFinder).
+- [ ] **Phylogeny (`ggtree`) & Marker/RBP Alignment (`ggmsa`)**: Tiered styling controls (layout, tip labels, branch lengths, alignment, scale, color palettes) for evolutionary and cocktail receptor-diversity analysis.
+- [ ] **Publication & Poster Export Engine**: Configurable dimensions (in/cm), DPI (300/600), font/legend/palette controls, vector **SVG/PDF** + high-DPI **PNG/TIFF** `downloadHandler()` exports, and optional reproducible R script export.
