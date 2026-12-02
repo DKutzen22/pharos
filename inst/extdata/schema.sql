@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS phages (
     topology            TEXT NOT NULL DEFAULT 'unknown' CHECK(topology IN ('linear', 'circular', 'unknown')),
     source_type         TEXT NOT NULL CHECK(source_type IN ('phantom', 'genbank', 'ncbi_entrez')),
     source_file         TEXT,
+    genome_seq          TEXT,                                 -- Full contig/genome nucleotide sequence
     checkv_quality      TEXT,                                 -- CheckV quality assessment
     checkv_completeness REAL,                                 -- CheckV estimated completeness (0-100)
     kmer_freq           REAL,                                 -- CheckV kmer frequency
@@ -200,3 +201,27 @@ CREATE TABLE IF NOT EXISTS annotation_history (
 
 CREATE INDEX IF NOT EXISTS idx_annot_history_feature ON annotation_history(feature_id, history_id DESC);
 CREATE INDEX IF NOT EXISTS idx_annot_history_phage ON annotation_history(phage_id, locus_tag);
+
+-- ----------------------------------------------------------------------------
+-- 10. Alternative Starts & RBS: Precomputed per-feature start candidates
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS alternative_starts (
+    alt_start_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    feature_id          INTEGER NOT NULL,
+    phage_id            TEXT NOT NULL,
+    is_current          INTEGER NOT NULL DEFAULT 0 CHECK(is_current IN (0, 1)),
+    codon               TEXT NOT NULL,
+    pos                 INTEGER NOT NULL,
+    offset_bp           INTEGER NOT NULL,
+    protein_len         INTEGER NOT NULL,
+    rbs_motif           TEXT,
+    rbs_spacer          INTEGER,
+    rbs_quality         TEXT,
+    rbs_start           INTEGER,
+    rbs_end             INTEGER,
+    aa_seq              TEXT,
+    FOREIGN KEY (feature_id) REFERENCES features(feature_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_alt_starts_feature ON alternative_starts(feature_id, protein_len DESC);
+CREATE INDEX IF NOT EXISTS idx_alt_starts_phage ON alternative_starts(phage_id, feature_id);

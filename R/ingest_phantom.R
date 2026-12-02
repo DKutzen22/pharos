@@ -317,6 +317,9 @@ ingest_phantom_dir <- function(run_dir) {
       if (!is.null(parsed_gbk)) {
         length_bp <- parsed_gbk$phage$length_bp[1]
         gc_content <- parsed_gbk$phage$gc_content[1]
+        if ("genome_seq" %in% colnames(parsed_gbk$phage) && !is.na(parsed_gbk$phage$genome_seq[1]) && nzchar(parsed_gbk$phage$genome_seq[1])) {
+          nt_seq <- parsed_gbk$phage$genome_seq[1]
+        }
         if (nrow(parsed_gbk$gc_tracks) > 0) {
           parsed_gbk$gc_tracks$phage_id <- iso_name
           all_gc[[length(all_gc) + 1]] <- parsed_gbk$gc_tracks
@@ -433,6 +436,7 @@ ingest_phantom_dir <- function(run_dir) {
       topology = infer_phantom_topology(iso_dir, q_row = q_row, c_row = c_row),
       source_type = "phantom",
       source_file = basename(iso_dir),
+      genome_seq = if (nzchar(nt_seq)) nt_seq else NA_character_,
       checkv_quality = checkv_quality,
       checkv_completeness = checkv_completeness,
       kmer_freq = checkv_kmer_freq,

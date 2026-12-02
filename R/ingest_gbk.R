@@ -101,6 +101,7 @@ parse_genbank_record <- function(gbk_path, source_type = c("genbank", "ncbi_entr
     topology = topology,
     source_type = source_type,
     source_file = basename(gbk_path),
+    genome_seq = if (nzchar(nt_seq)) nt_seq else NA_character_,
     stringsAsFactors = FALSE
   )
 
@@ -406,6 +407,7 @@ parse_fasta_file <- function(fasta_path, display_name = NULL) {
       topology = "unknown",
       source_type = "genbank",
       source_file = abs_path,
+      genome_seq = if (nzchar(nt_seq)) nt_seq else NA_character_,
       stringsAsFactors = FALSE
     )
 

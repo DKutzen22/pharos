@@ -93,6 +93,9 @@ init_pharos_db <- function(pool, schema_path = NULL) {
       if (!("notes" %in% existing_cols)) {
         tryCatch(DBI::dbExecute(con, "ALTER TABLE phages ADD COLUMN notes TEXT;"), error = function(e) NULL)
       }
+      if (!("genome_seq" %in% existing_cols)) {
+        tryCatch(DBI::dbExecute(con, "ALTER TABLE phages ADD COLUMN genome_seq TEXT;"), error = function(e) NULL)
+      }
     }
 
     # Ensure annotations table has notes column
@@ -134,6 +137,7 @@ init_pharos_db <- function(pool, schema_path = NULL) {
   migrate_phages_host(pool)
   migrate_gene_predictions_table(pool)
   migrate_annotation_history_table(pool)
+  migrate_alternative_starts_table(pool)
 
   invisible(TRUE)
 }
@@ -283,7 +287,7 @@ migrate_phages_topology <- function(pool) {
     select_cols <- paste(
       c(
         "phage_id", "run_id", "accession", "organism", "length_bp", "gc_content",
-        "topology", "source_type", "source_file",
+        "topology", "source_type", "source_file", opt_col("genome_seq"),
         opt_col("checkv_quality"), opt_col("checkv_completeness"),
         opt_col("kmer_freq"), opt_col("notes"), "created_at"
       ),
@@ -306,6 +310,7 @@ migrate_phages_topology <- function(pool) {
             topology            TEXT NOT NULL DEFAULT 'unknown' CHECK(topology IN ('linear', 'circular', 'unknown')),
             source_type         TEXT NOT NULL CHECK(source_type IN ('phantom', 'genbank', 'ncbi_entrez')),
             source_file         TEXT,
+            genome_seq          TEXT,
             checkv_quality      TEXT,
             checkv_completeness REAL,
             kmer_freq           REAL,
@@ -317,7 +322,7 @@ migrate_phages_topology <- function(pool) {
       DBI::dbExecute(con, create_new_sql)
 
       insert_sql <- sprintf("
-        INSERT INTO phages_new (phage_id, run_id, accession, organism, length_bp, gc_content, topology, source_type, source_file, checkv_quality, checkv_completeness, kmer_freq, notes, created_at)
+        INSERT INTO phages_new (phage_id, run_id, accession, organism, length_bp, gc_content, topology, source_type, source_file, genome_seq, checkv_quality, checkv_completeness, kmer_freq, notes, created_at)
           SELECT %s FROM phages;
       ", select_cols)
       DBI::dbExecute(con, insert_sql)
@@ -480,6 +485,58 @@ migrate_phages_host <- function(pool) {
       return(invisible(TRUE))
     }
     DBI::dbExecute(con, "ALTER TABLE phages ADD COLUMN host TEXT;")
+    invisible(TRUE)
+  }
+
+  if (inherits(pool, "Pool")) {
+    con <- pool::poolCheckout(pool)
+    on.exit(pool::poolReturn(con), add = TRUE)
+    exec_migration(con)
+  } else {
+    exec_migration(pool)
+  }
+
+  invisible(TRUE)
+}
+
+#' Migrate database to include alternative_starts table
+#'
+#' @param pool A database pool or DBI connection.
+#' @return Invisible TRUE if migration was performed or already up-to-date.
+#' @export
+migrate_alternative_starts_table <- function(pool) {
+  exec_migration <- function(con) {
+    if (!("alternative_starts" %in% DBI::dbListTables(con))) {
+      DBI::dbExecute(con, "BEGIN TRANSACTION;")
+      tryCatch({
+        DBI::dbExecute(con, "
+          CREATE TABLE IF NOT EXISTS alternative_starts (
+              alt_start_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+              feature_id          INTEGER NOT NULL,
+              phage_id            TEXT NOT NULL,
+              is_current          INTEGER NOT NULL DEFAULT 0 CHECK(is_current IN (0, 1)),
+              codon               TEXT NOT NULL,
+              pos                 INTEGER NOT NULL,
+              offset_bp           INTEGER NOT NULL,
+              protein_len         INTEGER NOT NULL,
+              rbs_motif           TEXT,
+              rbs_spacer          INTEGER,
+              rbs_quality         TEXT,
+              rbs_start           INTEGER,
+              rbs_end             INTEGER,
+              aa_seq              TEXT,
+              FOREIGN KEY (feature_id) REFERENCES features(feature_id) ON DELETE CASCADE
+          );
+        ")
+        DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_alt_starts_feature ON alternative_starts(feature_id, protein_len DESC);")
+        DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_alt_starts_phage ON alternative_starts(phage_id, feature_id);")
+        DBI::dbExecute(con, "COMMIT;")
+      }, error = function(e) {
+        tryCatch(DBI::dbExecute(con, "ROLLBACK;"), error = function(e2) NULL)
+        stop("Failed to migrate alternative_starts table: ", conditionMessage(e))
+      })
+    }
+
     invisible(TRUE)
   }
 

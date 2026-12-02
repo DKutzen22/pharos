@@ -83,6 +83,13 @@ db_insert_phage_transaction <- function(pool,
       }
       DBI::dbAppendTable(con, "gene_predictions", gene_predictions_df)
     }
+
+    gseq_val <- if ("genome_seq" %in% colnames(phage_df) && !is.na(phage_df$genome_seq[1]) && nzchar(phage_df$genome_seq[1])) {
+      phage_df$genome_seq[1]
+    } else {
+      NULL
+    }
+    populate_phage_alternative_starts(con, phage_df$phage_id[1], genome_seq = gseq_val)
   })
 
   invisible(TRUE)
@@ -705,7 +712,16 @@ rewind_annotation_history <- function(pool, history_id) {
       )
     }
 
-    rewind_note <- paste0("Rewound to history #", h_id, " (", hist_row$action_type[1], ")")
+    target_ts <- if ("created_at" %in% names(hist_row) && !is.na(hist_row$created_at[1]) && nzchar(trimws(as.character(hist_row$created_at[1])))) {
+      trimws(as.character(hist_row$created_at[1]))
+    } else {
+      NA_character_
+    }
+    rewind_note <- if (!is.na(target_ts)) {
+      paste0("Rewound to history #", h_id, " (", hist_row$action_type[1], ", ", target_ts, ")")
+    } else {
+      paste0("Rewound to history #", h_id, " (", hist_row$action_type[1], ")")
+    }
     record_annotation_history(
       con,
       feature_id = f_id,
@@ -721,6 +737,9 @@ rewind_annotation_history <- function(pool, history_id) {
       strand = hist_row$strand[1],
       notes = rewind_note
     )
+    if (has_coords || has_strand) {
+      populate_feature_alternative_starts(con, f_id)
+    }
   })
 
   invisible(TRUE)
@@ -805,6 +824,10 @@ db_merge_phantom_phage <- function(pool, parsed_bundle, target_phage_id = NULL) 
     new_cv_comp <- get_col(phage_df, "checkv_completeness", NA_real_)
     new_kmer <- get_col(phage_df, "kmer_freq", NA_real_)
     new_notes <- get_col(phage_df, "notes", NA_character_)
+    new_genome_seq <- get_col(phage_df, "genome_seq", NA_character_)
+    if (!is.na(new_genome_seq) && !nzchar(trimws(new_genome_seq))) {
+      new_genome_seq <- NA_character_
+    }
     inc_topo <- get_col(phage_df, "topology", "unknown")
     if (is.na(inc_topo) || !(inc_topo %in% c("linear", "circular", "unknown"))) {
       inc_topo <- "unknown"
@@ -819,9 +842,10 @@ db_merge_phantom_phage <- function(pool, parsed_bundle, target_phage_id = NULL) 
       con,
       "UPDATE phages
        SET run_id = ?, source_type = 'phantom', checkv_quality = ?,
-           checkv_completeness = ?, kmer_freq = ?, notes = ?, topology = ?
+           checkv_completeness = ?, kmer_freq = ?, notes = ?, topology = ?,
+           genome_seq = COALESCE(?, genome_seq)
        WHERE phage_id = ?",
-      params = list(new_run_id, new_cv_qual, new_cv_comp, new_kmer, new_notes, final_topo, p_id)
+      params = list(new_run_id, new_cv_qual, new_cv_comp, new_kmer, new_notes, final_topo, new_genome_seq, p_id)
     )
 
     # 3. Match incoming features to existing features
@@ -990,6 +1014,8 @@ db_merge_phantom_phage <- function(pool, parsed_bundle, target_phage_id = NULL) 
       gp_df$phage_id <- p_id
       DBI::dbAppendTable(con, "gene_predictions", gp_df)
     }
+
+    populate_phage_alternative_starts(con, p_id, genome_seq = new_genome_seq)
   })
 
   invisible(TRUE)
@@ -1104,6 +1130,9 @@ update_phage_metadata <- function(pool,
       child_tables <- c("features", "safety_flags", "gc_tracks", "gene_predictions")
       if ("annotation_history" %in% DBI::dbListTables(con)) {
         child_tables <- c(child_tables, "annotation_history")
+      }
+      if ("alternative_starts" %in% DBI::dbListTables(con)) {
+        child_tables <- c(child_tables, "alternative_starts")
       }
       for (tbl in child_tables) {
         DBI::dbExecute(
@@ -1275,6 +1304,7 @@ insert_custom_gene <- function(pool,
       strand = str_val,
       notes = "Custom gene added by user"
     )
+    populate_feature_alternative_starts(con, new_fid, genome_seq = gseq)
   })
 
   invisible(new_fid)
@@ -1375,4 +1405,223 @@ set_primary_tool_annotation <- function(pool, feature_id, tool_source) {
   })
 
   invisible(TRUE)
+}
+
+#' Populate Precomputed Alternative Starts & RBS for a Single Feature
+#'
+#' @param con Database connection or pool.
+#' @param feature_id Integer feature ID.
+#' @param genome_seq Optional pre-loaded genome sequence string.
+#' @return Invisibly returns the number of rows inserted.
+#' @export
+populate_feature_alternative_starts <- function(con, feature_id, genome_seq = NULL) {
+  if (is.null(con) || is.null(feature_id) || length(feature_id) == 0 || is.na(feature_id[1])) {
+    return(invisible(0L))
+  }
+  if (!("alternative_starts" %in% DBI::dbListTables(con))) {
+    return(invisible(0L))
+  }
+
+  f_id <- as.integer(feature_id[1])
+  feat <- DBI::dbGetQuery(
+    con,
+    "SELECT feature_id, phage_id, feature_type, start_pos, end_pos, strand, nt_seq
+     FROM features WHERE feature_id = ? LIMIT 1",
+    params = list(f_id)
+  )
+  DBI::dbExecute(con, "DELETE FROM alternative_starts WHERE feature_id = ?", params = list(f_id))
+
+  if (nrow(feat) == 0 || is.na(feat$feature_type[1]) || feat$feature_type[1] != "CDS") {
+    return(invisible(0L))
+  }
+
+  gseq <- if (!is.null(genome_seq) && !is.na(genome_seq[1]) && nzchar(genome_seq[1])) {
+    genome_seq[1]
+  } else {
+    tryCatch(load_phage_genome_seq(con, feat$phage_id[1]), error = function(e) NULL)
+  }
+
+  nt_val <- if (!is.na(feat$nt_seq[1])) feat$nt_seq[1] else ""
+  alt_df <- tryCatch(
+    find_alternative_starts(
+      nt_seq = nt_val,
+      current_start = feat$start_pos[1],
+      current_end = feat$end_pos[1],
+      strand = feat$strand[1],
+      genome_seq = gseq,
+      window_bp = Inf
+    ),
+    error = function(e) data.frame()
+  )
+  if (!is.data.frame(alt_df) || nrow(alt_df) == 0) {
+    return(invisible(0L))
+  }
+
+  ins_df <- data.frame(
+    feature_id = rep(f_id, nrow(alt_df)),
+    phage_id = rep(as.character(feat$phage_id[1]), nrow(alt_df)),
+    is_current = as.integer(isTRUE(alt_df$is_current) | alt_df$is_current == 1L),
+    codon = as.character(alt_df$codon),
+    pos = as.integer(alt_df$pos),
+    offset_bp = as.integer(alt_df$offset_bp),
+    protein_len = as.integer(alt_df$protein_len),
+    rbs_motif = as.character(alt_df$rbs_motif),
+    rbs_spacer = as.integer(alt_df$rbs_spacer),
+    rbs_quality = as.character(alt_df$rbs_quality),
+    rbs_start = as.integer(alt_df$rbs_start),
+    rbs_end = as.integer(alt_df$rbs_end),
+    aa_seq = as.character(alt_df$aa_seq),
+    stringsAsFactors = FALSE
+  )
+  DBI::dbAppendTable(con, "alternative_starts", ins_df)
+  invisible(nrow(ins_df))
+}
+
+#' Populate Precomputed Alternative Starts & RBS for an Entire Phage
+#'
+#' @param con Database connection or pool.
+#' @param phage_id Character phage ID.
+#' @param genome_seq Optional pre-loaded genome sequence string.
+#' @return Invisibly returns the total number of rows inserted.
+#' @export
+populate_phage_alternative_starts <- function(con, phage_id, genome_seq = NULL) {
+  if (is.null(con) || is.null(phage_id) || !nzchar(trimws(as.character(phage_id[1])))) {
+    return(invisible(0L))
+  }
+  if (!("alternative_starts" %in% DBI::dbListTables(con))) {
+    return(invisible(0L))
+  }
+
+  p_id <- as.character(phage_id[1])
+  feats <- DBI::dbGetQuery(
+    con,
+    "SELECT feature_id, phage_id, start_pos, end_pos, strand, nt_seq
+     FROM features WHERE phage_id = ? AND feature_type = 'CDS'
+     ORDER BY start_pos ASC",
+    params = list(p_id)
+  )
+  DBI::dbExecute(con, "DELETE FROM alternative_starts WHERE phage_id = ?", params = list(p_id))
+
+  if (nrow(feats) == 0) {
+    return(invisible(0L))
+  }
+
+  gseq <- if (!is.null(genome_seq) && !is.na(genome_seq[1]) && nzchar(genome_seq[1])) {
+    genome_seq[1]
+  } else {
+    tryCatch(load_phage_genome_seq(con, p_id), error = function(e) NULL)
+  }
+
+  all_rows <- vector("list", nrow(feats))
+  for (i in seq_len(nrow(feats))) {
+    nt_val <- if (!is.na(feats$nt_seq[i])) feats$nt_seq[i] else ""
+    alt_df <- tryCatch(
+      find_alternative_starts(
+        nt_seq = nt_val,
+        current_start = feats$start_pos[i],
+        current_end = feats$end_pos[i],
+        strand = feats$strand[i],
+        genome_seq = gseq,
+        window_bp = Inf
+      ),
+      error = function(e) data.frame()
+    )
+    if (is.data.frame(alt_df) && nrow(alt_df) > 0) {
+      all_rows[[i]] <- data.frame(
+        feature_id = rep(as.integer(feats$feature_id[i]), nrow(alt_df)),
+        phage_id = rep(p_id, nrow(alt_df)),
+        is_current = as.integer(as.logical(alt_df$is_current)),
+        codon = as.character(alt_df$codon),
+        pos = as.integer(alt_df$pos),
+        offset_bp = as.integer(alt_df$offset_bp),
+        protein_len = as.integer(alt_df$protein_len),
+        rbs_motif = as.character(alt_df$rbs_motif),
+        rbs_spacer = as.integer(alt_df$rbs_spacer),
+        rbs_quality = as.character(alt_df$rbs_quality),
+        rbs_start = as.integer(alt_df$rbs_start),
+        rbs_end = as.integer(alt_df$rbs_end),
+        aa_seq = as.character(alt_df$aa_seq),
+        stringsAsFactors = FALSE
+      )
+    }
+  }
+
+  non_empty <- Filter(Negate(is.null), all_rows)
+  if (length(non_empty) == 0) {
+    return(invisible(0L))
+  }
+  combined <- do.call(rbind, non_empty)
+  DBI::dbAppendTable(con, "alternative_starts", combined)
+  invisible(nrow(combined))
+}
+
+#' Query Saved Alternative Starts & RBS for a Feature
+#'
+#' @param pool Database pool or DBI connection.
+#' @param feature_id Integer feature ID.
+#' @return A data.frame matching \code{find_alternative_starts()} schema.
+#' @export
+query_feature_alternative_starts <- function(pool, feature_id) {
+  if (is.null(pool) || is.null(feature_id) || length(feature_id) == 0 || is.na(feature_id[1])) {
+    return(data.frame())
+  }
+  f_id <- suppressWarnings(as.integer(feature_id[1]))
+  if (is.na(f_id) || f_id <= 0L) return(data.frame())
+  if (!("alternative_starts" %in% DBI::dbListTables(pool))) {
+    return(data.frame())
+  }
+
+  sql <- "
+    SELECT is_current, codon, pos, offset_bp, protein_len,
+           rbs_motif, rbs_spacer, rbs_quality, rbs_start, rbs_end, aa_seq
+    FROM alternative_starts
+    WHERE feature_id = ?
+    ORDER BY protein_len DESC, offset_bp DESC
+  "
+  df <- DBI::dbGetQuery(pool, sql, params = list(f_id))
+  if (nrow(df) == 0) {
+    populate_feature_alternative_starts(pool, f_id)
+    df <- DBI::dbGetQuery(pool, sql, params = list(f_id))
+  }
+  if (nrow(df) > 0) {
+    df$is_current <- as.logical(df$is_current)
+  }
+  df
+}
+
+#' Query Saved Alternative Start Summary Counts for All Features in a Phage
+#'
+#' @param pool Database pool or DBI connection.
+#' @param phage_id Character phage ID.
+#' @return A data.frame with \code{feature_id}, \code{n_alt}, and \code{has_upstream}.
+#' @export
+query_phage_alt_start_summary <- function(pool, phage_id) {
+  if (is.null(pool) || is.null(phage_id) || !nzchar(trimws(as.character(phage_id[1])))) {
+    return(data.frame(feature_id = integer(0), n_alt = integer(0), has_upstream = integer(0)))
+  }
+  if (!("alternative_starts" %in% DBI::dbListTables(pool))) {
+    return(data.frame(feature_id = integer(0), n_alt = integer(0), has_upstream = integer(0)))
+  }
+
+  p_id <- as.character(phage_id[1])
+  existing_n <- DBI::dbGetQuery(
+    pool,
+    "SELECT COUNT(*) AS n FROM alternative_starts WHERE phage_id = ?",
+    params = list(p_id)
+  )$n[1]
+
+  if (is.na(existing_n) || existing_n == 0L) {
+    populate_phage_alternative_starts(pool, p_id)
+  }
+
+  DBI::dbGetQuery(
+    pool,
+    "SELECT feature_id,
+            SUM(CASE WHEN is_current = 0 THEN 1 ELSE 0 END) AS n_alt,
+            MAX(CASE WHEN is_current = 0 AND offset_bp > 0 THEN 1 ELSE 0 END) AS has_upstream
+     FROM alternative_starts
+     WHERE phage_id = ?
+     GROUP BY feature_id",
+    params = list(p_id)
+  )
 }
