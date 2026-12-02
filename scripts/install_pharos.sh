@@ -13,7 +13,31 @@ for arg in "$@"; do
 done
 
 OS_NAME="$(uname -s)"
-echo "[Pharos] Detected OS: ${OS_NAME}"
+
+mac_notify() {
+  local msg="$1"
+  if [ "${OS_NAME}" = "Darwin" ] && command -v osascript >/dev/null 2>&1; then
+    osascript -e "display notification \"${msg}\" with title \"Pharos Installer\"" >/dev/null 2>&1 || true
+  fi
+}
+
+mac_alert() {
+  local msg="$1"
+  if [ "${OS_NAME}" = "Darwin" ] && command -v osascript >/dev/null 2>&1; then
+    osascript -e "display alert \"Pharos Installer\" message \"${msg}\" as critical" >/dev/null 2>&1 || true
+  fi
+}
+
+if [ "${OS_NAME}" = "Darwin" ]; then
+  LOG_DIR="${HOME}/Library/Logs"
+  LOG_FILE="${LOG_DIR}/pharos-install.log"
+  mkdir -p "${LOG_DIR}"
+  exec >"${LOG_FILE}" 2>&1
+  trap 'mac_alert "Installation failed. See ${LOG_FILE} for details."' ERR
+  mac_notify "Step 1/4: Checking R installation..."
+else
+  echo "[Pharos] Detected OS: ${OS_NAME}"
+fi
 
 # 1. Ensure R / Rscript is installed
 if ! command -v Rscript >/dev/null 2>&1; then
@@ -21,11 +45,13 @@ if ! command -v Rscript >/dev/null 2>&1; then
   case "${OS_NAME}" in
     Darwin)
       if ! command -v brew >/dev/null 2>&1; then
+        mac_alert "Homebrew is required to install R automatically, or install R from https://cran.r-project.org/bin/macosx/"
         echo "[Pharos] Error: Homebrew is required on macOS to install R automatically."
         echo "Install Homebrew from https://brew.sh or R from https://cran.r-project.org/bin/macosx/"
         exit 1
       fi
-      brew install --cask r || brew install r
+      mac_notify "Step 1/4: Installing R via Homebrew..."
+      brew install r || brew install --cask r
       ;;
     Linux)
       if command -v apt-get >/dev/null 2>&1; then
@@ -57,6 +83,7 @@ RSCRIPT_BIN="$(command -v Rscript)"
 echo "[Pharos] Using Rscript: ${RSCRIPT_BIN}"
 
 # 2. Install pak & Pharos (CRAN + Bioconductor + GitHub Remotes)
+mac_notify "Step 2/4: Installing Pharos and R dependencies..."
 "${RSCRIPT_BIN}" -e '
   if (!requireNamespace("pak", quietly = TRUE)) {
     install.packages("pak", repos = "https://cloud.r-project.org")
@@ -70,11 +97,16 @@ echo "[Pharos] Using Rscript: ${RSCRIPT_BIN}"
 # 3. Create OS launch shortcuts
 case "${OS_NAME}" in
   Darwin)
+    mac_notify "Step 3/4: Creating Pharos.app launcher..."
     APP_DIR="${HOME}/Applications/Pharos.app"
     mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
     cat > "${APP_DIR}/Contents/MacOS/Pharos" <<EOF
 #!/usr/bin/env bash
-exec "${RSCRIPT_BIN}" -e 'pharos::run_pharos_app(launch.browser = TRUE)'
+mkdir -p "\${HOME}/Library/Logs"
+if command -v osascript >/dev/null 2>&1; then
+  osascript -e 'display notification "Starting Pharos in your browser..." with title "Pharos"' >/dev/null 2>&1 || true
+fi
+exec "${RSCRIPT_BIN}" -e 'pharos::run_pharos_app(launch.browser = TRUE)' >"\${HOME}/Library/Logs/pharos-app.log" 2>&1
 EOF
     chmod +x "${APP_DIR}/Contents/MacOS/Pharos"
 
@@ -131,6 +163,9 @@ esac
 
 # 4. Launch Pharos
 if [ "${NO_LAUNCH}" -eq 0 ]; then
+  mac_notify "Step 4/4: Installation complete. Launching Pharos..."
   echo "[Pharos] Launching Pharos..."
   exec "${RSCRIPT_BIN}" -e 'pharos::run_pharos_app(launch.browser = TRUE)'
+else
+  mac_notify "Step 4/4: Pharos installation complete."
 fi
