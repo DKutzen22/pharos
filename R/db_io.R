@@ -1220,6 +1220,7 @@ insert_custom_gene <- function(pool,
   }
 
   # Auto-extract nt_seq from genome sequence if not explicitly provided
+  gseq <- NULL
   if (is.na(nt_val)) {
     gseq <- tryCatch(load_phage_genome_seq(pool, p_id), error = function(e) NULL)
     if (!is.null(gseq) && length(gseq) == 1 && !is.na(gseq) && nzchar(gseq) && en <= nchar(gseq)) {

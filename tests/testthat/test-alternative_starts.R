@@ -411,7 +411,7 @@ testthat::test_that("count_alternative_starts matches sum(!is_current) across fo
 
 testthat::test_that("find_rbs_motif implements Prodigal 28-bin motif and spacer scoring", {
   # Bin 22: AGGAG in 5-10 bp window -> Strong
-  r_aggag <- find_rbs_motif("TTTGGAGGAGAAAAAAA") # AGGAG followed by 7 A's
+  r_aggag <- find_rbs_motif("TTTAAAGGAGAAAAAAA") # AGGAG followed by 7 A's
   testthat::expect_equal(r_aggag$motif, "AGGAG")
   testthat::expect_equal(r_aggag$quality, "Strong")
   testthat::expect_equal(r_aggag$rbs_bin, 22L)
