@@ -189,7 +189,13 @@ mod_ingest_ui <- function(id) {
                 shiny::selectInput(
                   ns("cfg_gene_predictor"),
                   "Gene Predictor",
-                  choices = c("PHANOTATE (Phage-optimized ab initio)" = "phanotate", "Prodigal" = "prodigal"),
+                  choices = c(
+                    "PHANOTATE (Phage-optimized ab initio)" = "phanotate",
+                    "Prodigal (Pyrodigal)" = "prodigal",
+                    "Prodigal-GV (Giant viruses / jumbo phages)" = "prodigal-gv",
+                    "Pyrodigal-RV (RNA viruses / metagenomes)" = "pyrodigal-rv",
+                    "GenBank (Pre-annotated input)" = "genbank"
+                  ),
                   selected = "phanotate",
                   width = "100%"
                 ),

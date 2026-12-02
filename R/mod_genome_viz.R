@@ -204,7 +204,7 @@ mod_genome_viz_ui <- function(id) {
         ),
         shiny::tags$hr(class = "my-3 text-muted"),
         shiny::tags$div(class = "rail-section-header", shiny::icon("chart-line"), "Sequence Metrics Tracks"),
-        shiny::checkboxInput(ns("show_genemarks"), "GeneMarkS Predictions", value = TRUE),
+        shiny::uiOutput(ns("genemarks_toggle_ui")),
         shiny::checkboxInput(ns("show_gc_pct"), "GC Content (%)", value = TRUE),
         shiny::checkboxInput(ns("show_gc_skew"), "GC Skew ((G-C)/(G+C))", value = TRUE)
       ),
@@ -273,10 +273,13 @@ mod_genome_viz_ui <- function(id) {
               )
             ),
             bslib::card_body(
-              shinycssloaders::withSpinner(
-                shiny::plotOutput(ns("gc_pct_plot"), height = "180px"),
-                type = 4,
-                color = "#0284c7"
+              shiny::tags$div(
+                class = "w-100",
+                shinycssloaders::withSpinner(
+                  shiny::plotOutput(ns("gc_pct_plot"), height = "180px"),
+                  type = 4,
+                  color = "#0284c7"
+                )
               )
             )
           )
@@ -294,10 +297,13 @@ mod_genome_viz_ui <- function(id) {
               )
             ),
             bslib::card_body(
-              shinycssloaders::withSpinner(
-                shiny::plotOutput(ns("gc_skew_plot"), height = "180px"),
-                type = 4,
-                color = "#0284c7"
+              shiny::tags$div(
+                class = "w-100",
+                shinycssloaders::withSpinner(
+                  shiny::plotOutput(ns("gc_skew_plot"), height = "180px"),
+                  type = 4,
+                  color = "#0284c7"
+                )
               )
             )
           )
@@ -463,6 +469,14 @@ mod_genome_viz_server <- function(id, pool, selected_phage_id, selected_locus_ta
       p_id <- effective_phage_id()
       if (is.null(p_id) || is.null(pool)) return(data.frame())
       tryCatch(query_gene_predictions(pool, p_id), error = function(e) data.frame())
+    })
+
+    output$genemarks_toggle_ui <- shiny::renderUI({
+      gms_df <- gene_predictions_data()
+      if (is.null(gms_df) || nrow(gms_df) == 0) {
+        return(NULL)
+      }
+      shiny::checkboxInput(ns("show_genemarks"), "GeneMarkS Predictions", value = TRUE)
     })
 
     # 1. Gosling.js Multi-Track Interactive Visualization
