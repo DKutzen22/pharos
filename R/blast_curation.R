@@ -585,6 +585,9 @@ curate_feature_start <- function(pool,
       strand = feat_row$strand[1],
       notes = audit_msg
     )
+    if (exists("populate_feature_alternative_starts", mode = "function")) {
+      populate_feature_alternative_starts(con, f_id)
+    }
   })
 
   invisible(TRUE)
