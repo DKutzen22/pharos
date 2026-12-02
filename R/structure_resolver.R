@@ -72,6 +72,64 @@ build_rcsb_seq_query <- function(aa_seq, evalue_cutoff = 0.1, identity_cutoff = 
   )
 }
 
+#' Build External Investigation Link Matching Active Structure Tool
+#'
+#' @param preferred_source Character: \code{"auto"}, \code{"pdb"}, or \code{"esmfold"}.
+#' @param res Optional list returned by \code{resolve_feature_structure()}.
+#' @param aa_seq Optional amino acid sequence string for sequence-based search URLs.
+#' @return A list with \code{url} and \code{label}.
+#' @export
+build_structure_external_link <- function(preferred_source = "auto", res = NULL, aa_seq = NULL) {
+  clean_aa <- if (!is.null(aa_seq) && length(aa_seq) > 0 && !is.na(aa_seq[1]) && nzchar(trimws(aa_seq[1]))) {
+    gsub("\\s+", "", trimws(as.character(aa_seq[1])))
+  } else {
+    NULL
+  }
+
+  rcsb_seq_url <- if (!is.null(clean_aa) && nchar(clean_aa) >= 20L) {
+    payload <- jsonlite::toJSON(
+      build_rcsb_seq_query(clean_aa, evalue_cutoff = 1.0, identity_cutoff = 0.3),
+      auto_unbox = TRUE
+    )
+    paste0("https://www.rcsb.org/search?request=", utils::URLencode(as.character(payload), reserved = TRUE))
+  } else {
+    "https://www.rcsb.org/search"
+  }
+
+  if (!is.null(res) && isTRUE(res$found)) {
+    src <- if (!is.null(res$source)) as.character(res$source[1]) else ""
+    if (identical(src, "esmfold")) {
+      return(list(url = "https://esmatlas.com/resources?action=fold", label = "Open in ESMFold"))
+    }
+    if (identical(src, "alphafold")) {
+      acc <- NULL
+      if (!is.null(res$data) && is.character(res$data)) {
+        m <- regexec("AF-([A-Za-z0-9]+)-F[0-9]+", res$data[1])
+        hits <- regmatches(res$data[1], m)[[1]]
+        if (length(hits) >= 2) acc <- hits[2]
+      }
+      if (is.null(acc) && !is.null(res$label) && is.character(res$label)) {
+        m <- regexec("(?:UniProt|Phold hit):\\s*([A-Za-z0-9]+)", res$label[1])
+        hits <- regmatches(res$label[1], m)[[1]]
+        if (length(hits) >= 2) acc <- hits[2]
+      }
+      af_url <- if (!is.null(acc) && nzchar(acc)) {
+        paste0("https://alphafold.ebi.ac.uk/entry/", acc)
+      } else {
+        "https://alphafold.ebi.ac.uk/search"
+      }
+      return(list(url = af_url, label = "Open in AlphaFold DB"))
+    }
+    return(list(url = rcsb_seq_url, label = "Sequence Search (RCSB PDB)"))
+  }
+
+  if (identical(preferred_source, "esmfold")) {
+    return(list(url = "https://esmatlas.com/resources?action=fold", label = "Open in ESMFold"))
+  }
+
+  list(url = rcsb_seq_url, label = "Sequence Search (RCSB PDB)")
+}
+
 #' Extract Structural Hit Identifier from Phold Annotations
 #'
 #' Parses Phold structural hit identifiers or annotation notes to extract
