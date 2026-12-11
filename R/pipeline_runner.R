@@ -1413,6 +1413,86 @@ read_job_log_tail <- function(job_handle, n_lines = 50) {
     }
   }
 
+  gsub("\033\\[[0-9;]*[A-Za-z]", "", out)
+}
+
+#' Summarize a Failed PHANTOM Job in Human-Readable Form
+#'
+#' @param job_handle Job handle list.
+#' @return A list with \code{failed_step}, \code{root_cause}, \code{tool_log_file},
+#'   and \code{has_partial_pharokka}.
+#' @export
+summarize_phantom_failure <- function(job_handle) {
+  out <- list(
+    failed_step = "Pipeline",
+    root_cause = "Execution exited with an error. Expand the technical trace below for details.",
+    tool_log_file = NULL,
+    has_partial_pharokka = FALSE
+  )
+  if (is.null(job_handle)) return(out)
+
+  target_dir <- if (!is.null(job_handle$output_dir) && dir.exists(job_handle$output_dir)) {
+    job_handle$output_dir
+  } else {
+    job_handle$run_dir
+  }
+  if (!is.null(target_dir) && dir.exists(target_dir)) {
+    pharokka_hits <- list.files(
+      target_dir,
+      pattern = "(pharokka_cds_final_merged_output\\.tsv|pharokka\\.gbk)$",
+      recursive = TRUE,
+      full.names = TRUE
+    )
+    out$has_partial_pharokka <- length(pharokka_hits) > 0L
+  }
+
+  latest_log <- NULL
+  if (!is.null(job_handle$run_dir) && dir.exists(file.path(job_handle$run_dir, "logs"))) {
+    rule_logs <- list.files(file.path(job_handle$run_dir, "logs"), pattern = "\\.log$", recursive = TRUE, full.names = TRUE)
+    rule_logs <- rule_logs[!grepl("phantom_run", rule_logs, fixed = TRUE)]
+    if (length(rule_logs) > 0) {
+      info <- file.info(rule_logs)
+      non_empty <- rule_logs[!is.na(info$size) & info$size > 0]
+      if (length(non_empty) > 0) {
+        latest_log <- non_empty[which.max(info[non_empty, "mtime"])]
+        out$tool_log_file <- latest_log
+        step_dir <- basename(dirname(latest_log))
+        if (nzchar(step_dir) && step_dir != "logs") {
+          out$failed_step <- tools::toTitleCase(gsub("_", " ", step_dir))
+        }
+      }
+    }
+  }
+
+  # Fallback step from current_stage if no tool log was identified
+  if (identical(out$failed_step, "Pipeline") && !is.null(job_handle$current_stage) && nzchar(job_handle$current_stage)) {
+    st_clean <- trimws(sub("\\(.*\\)$", "", job_handle$current_stage))
+    if (nzchar(st_clean) && !(st_clean %in% c("Initializing", "Re-attached"))) {
+      out$failed_step <- tools::toTitleCase(gsub("_", " ", st_clean))
+    }
+  }
+
+  # Extract concise root-cause line from tool log first, then main execution log
+  candidate_lines <- character(0)
+  if (!is.null(latest_log) && file.exists(latest_log)) {
+    candidate_lines <- c(candidate_lines, tryCatch(readLines(latest_log, warn = FALSE), error = function(e) character(0)))
+  }
+  if (!is.null(job_handle$log_file) && file.exists(job_handle$log_file)) {
+    candidate_lines <- c(candidate_lines, tryCatch(readLines(job_handle$log_file, warn = FALSE), error = function(e) character(0)))
+  }
+  candidate_lines <- trimws(gsub("\033\\[[0-9;]*[A-Za-z]", "", candidate_lines))
+  candidate_lines <- candidate_lines[nzchar(candidate_lines)]
+
+  if (length(candidate_lines) > 0) {
+    err_pats <- "^([A-Za-z0-9_]*Error:|MissingRuleException:|WorkflowError:|\\[ERROR\\]|ERROR:)"
+    err_hits <- candidate_lines[grepl(err_pats, candidate_lines)]
+    if (length(err_hits) > 0) {
+      out$root_cause <- err_hits[1]
+    } else {
+      out$root_cause <- utils::tail(candidate_lines, 1)
+    }
+  }
+
   out
 }
 

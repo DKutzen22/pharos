@@ -8,6 +8,13 @@
 #' @param tool Tool identifier ('pharokka', 'phold', 'phynteny', or 'safety').
 #' @return A data.frame with standardized column names.
 #' @export
+.normalize_phrog_id <- function(vals) {
+  if (is.null(vals) || length(vals) == 0) return(character(0))
+  v <- trimws(as.character(vals))
+  is_missing <- is.na(v) | v %in% c("No_PHROG", "None", "none", "NA", "-", "")
+  ifelse(is_missing, NA_character_, sub("^phrog_", "", v, ignore.case = TRUE))
+}
+
 resolve_tool_columns <- function(df, tool = c("pharokka", "phold", "phynteny", "safety")) {
   tool <- match.arg(tool)
   if (nrow(df) == 0) return(df)
@@ -502,9 +509,7 @@ ingest_phantom_dir <- function(run_dir) {
 
         # Format PHROG ID
         phrog_ids <- if ("phrog_id" %in% colnames(clean_p)) {
-          ifelse(is.na(clean_p$phrog_id) | clean_p$phrog_id %in% c("No_PHROG", "None", ""),
-                 NA_character_,
-                 ifelse(grepl("^phrog_", clean_p$phrog_id), clean_p$phrog_id, paste0("phrog_", clean_p$phrog_id)))
+          .normalize_phrog_id(clean_p$phrog_id)
         } else NA_character_
 
         # Normalize category
@@ -615,7 +620,7 @@ ingest_phantom_dir <- function(run_dir) {
             locus_tag = clean_ph$locus_tag,
             tool_source = "phold",
             product = if ("product" %in% colnames(clean_ph)) clean_ph$product else "hypothetical protein",
-            phrog_id = if ("phrog_id" %in% colnames(clean_ph)) clean_ph$phrog_id else NA_character_,
+            phrog_id = if ("phrog_id" %in% colnames(clean_ph)) .normalize_phrog_id(clean_ph$phrog_id) else NA_character_,
             phrog_category = if ("phrog_category" %in% colnames(clean_ph)) clean_ph$phrog_category else "unknown function",
             evalue = if ("evalue" %in% colnames(clean_ph)) as.numeric(clean_ph$evalue) else NA_real_,
             bitscore = if ("bitscore" %in% colnames(clean_ph)) as.numeric(clean_ph$bitscore) else NA_real_,
@@ -685,9 +690,7 @@ ingest_phantom_dir <- function(run_dir) {
 
           # Standardize PHROG ID
           phrog_ids <- if ("phrog_id" %in% colnames(clean_py)) {
-            ifelse(is.na(clean_py$phrog_id) | clean_py$phrog_id %in% c("No_PHROG", "None", "", "NA"),
-                   NA_character_,
-                   ifelse(grepl("^phrog_", clean_py$phrog_id), clean_py$phrog_id, paste0("phrog_", clean_py$phrog_id)))
+            .normalize_phrog_id(clean_py$phrog_id)
           } else NA_character_
 
           # Categories: phynteny_category first, fallback to phrog_category

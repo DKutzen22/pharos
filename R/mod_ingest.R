@@ -164,10 +164,13 @@ mod_ingest_ui <- function(id) {
                 shiny::uiOutput(ns("pipeline_status_badge"))
               ),
 
+              shiny::uiOutput(ns("pipeline_failure_summary")),
+
               # Live Console Drawer
-              shiny::div(
-                class = "mt-4",
-                shiny::tags$label(class = "form-label fw-bold", "Execution Console & Milestone Logs"),
+              shiny::tags$details(
+                class = "mt-3",
+                open = NA,
+                shiny::tags$summary(class = "fw-bold text-muted fs-7 mb-2", style = "cursor: pointer;", "Execution Console & Milestone Logs (Technical Trace)"),
                 shiny::div(
                   class = "p-3 rounded font-monospace pharos-console-drawer",
                   style = "height: 220px; overflow-y: auto; font-size: 0.85rem;",
@@ -1201,10 +1204,13 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
             status_msg(list(type = "warning", text = paste0("Run completed but ingestion encountered an error: ", e$message)))
           })
         } else if (updated_job$status == "failed") {
-          status_msg(list(
-            type = "danger",
-            text = sprintf("PHANTOM execution failed for isolate '%s'. Inspect the log console above.", updated_job$isolate_id)
-          ))
+          fail_info <- tryCatch(summarize_phantom_failure(updated_job), error = function(e) NULL)
+          fail_txt <- if (!is.null(fail_info)) {
+            sprintf("%s failed for '%s': %s", fail_info$failed_step, updated_job$isolate_id, fail_info$root_cause)
+          } else {
+            sprintf("PHANTOM execution failed for isolate '%s'.", updated_job$isolate_id)
+          }
+          status_msg(list(type = "danger", text = fail_txt))
         }
     })
 
@@ -1244,6 +1250,64 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
         return(shiny::tags$span(class = "badge bg-danger", "Execution Failed"))
       }
     })
+
+    output$pipeline_failure_summary <- shiny::renderUI({
+      job <- active_job()
+      if (is.null(job) || !identical(job$status, "failed")) return(NULL)
+      info <- tryCatch(summarize_phantom_failure(job), error = function(e) NULL)
+      if (is.null(info)) return(NULL)
+
+      log_ref <- if (!is.null(info$tool_log_file) && nzchar(info$tool_log_file)) info$tool_log_file else job$log_file
+      shiny::div(
+        class = "alert alert-danger mt-3 mb-0",
+        shiny::div(
+          class = "d-flex justify-content-between align-items-start flex-wrap gap-2",
+          shiny::div(
+            shiny::div(
+              class = "fw-bold mb-1",
+              shiny::icon("exclamation-triangle"),
+              sprintf(" %s failed for '%s'", info$failed_step, job$isolate_id)
+            ),
+            shiny::div(class = "font-monospace fs-8 bg-white border rounded p-2 mb-1 text-dark", info$root_cause),
+            if (!is.null(log_ref) && nzchar(log_ref)) {
+              shiny::tags$small(class = "text-muted", sprintf("Log: %s", log_ref))
+            }
+          ),
+          if (isTRUE(info$has_partial_pharokka) && !isTRUE(job$ingested)) {
+            shiny::actionButton(
+              session$ns("btn_import_partial_phantom"),
+              "Import Partial Results (Pharokka)",
+              class = "btn btn-sm btn-warning",
+              icon = shiny::icon("download")
+            )
+          }
+        )
+      )
+    })
+
+    shiny::observeEvent(input$btn_import_partial_phantom, {
+      job <- active_job()
+      if (is.null(job)) return()
+      target_dir <- if (!is.null(job$output_dir) && dir.exists(job$output_dir)) job$output_dir else job$run_dir
+      tryCatch({
+        parsed <- ingest_phantom_dir(target_dir)
+        if (length(parsed$phages) == 0 || nrow(parsed$phages) == 0) {
+          stop("No valid Pharokka/PHANTOM annotations found in: ", target_dir)
+        }
+        db_merge_phantom_phage(pool, parsed, target_phage_id = job$isolate_id)
+        updated_job <- mark_phantom_job_ingested(job)
+        active_job(updated_job)
+        refresh_trigger(refresh_trigger() + 1)
+        status_msg(list(
+          type = "success",
+          text = sprintf("Imported partial PHANTOM results for '%s' (%d features).", job$isolate_id, nrow(parsed$features))
+        ))
+        shiny::showNotification(sprintf("Imported partial results for '%s'!", job$isolate_id), type = "message", session = session)
+      }, error = function(e) {
+        status_msg(list(type = "danger", text = paste0("Partial import failed: ", e$message)))
+        shiny::showNotification(paste("Partial import failed:", e$message), type = "error", session = session)
+      })
+    }, ignoreInit = TRUE)
 
     # Tab 3: Local GenBank Upload / Folder Batch Import
     shiny::observeEvent(input$btn_upload_gbk, {

@@ -164,7 +164,7 @@ testthat::test_that("Ingest PHANTOM directory parses Phynteny and CheckV outputs
   testthat::expect_equal(nrow(py_annot), 2)
   testthat::expect_equal(py_annot$locus_tag, c("CDS_0001", "CDS_0002"))
   testthat::expect_equal(py_annot$is_primary, c(0L, 0L))
-  testthat::expect_equal(py_annot$phrog_id, c("phrog_254", "phrog_4100"))
+  testthat::expect_equal(py_annot$phrog_id, c("254", "4100"))
   testthat::expect_equal(py_annot$phrog_category, c("head and packaging", "DNA, RNA and nucleotide metabolism"))
   testthat::expect_true(is.na(py_annot$confidence_score[1]))
   testthat::expect_equal(py_annot$confidence_score[2], 0.85)
