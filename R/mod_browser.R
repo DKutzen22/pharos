@@ -233,14 +233,31 @@ mod_browser_ui <- function(id) {
           bslib::card_header(
             class = "bg-subtle border-bottom py-2",
             shiny::div(
-              class = "d-flex justify-content-between align-items-center w-100",
+              class = "d-flex justify-content-between align-items-center w-100 flex-wrap gap-2",
               shiny::div(
                 class = "card-header-title",
                 shiny::tags$span("Genomic Features & Annotations"),
                 shiny::tags$small(class = "text-muted ms-2 fw-normal", "(Select a row to inspect annotations and sequence)")
               ),
               shiny::div(
-                class = "d-flex align-items-center gap-2",
+                class = "d-flex align-items-center gap-2 flex-wrap",
+                shiny::div(
+                  style = "width: 195px;",
+                  shiny::selectInput(
+                    ns("triage_filter"),
+                    label = NULL,
+                    choices = c(
+                      "Triage: All Features" = "all",
+                      "Triage: Any Flag" = "flagged",
+                      "Triage: Uncurated" = "uncurated",
+                      "Triage: Curated" = "curated",
+                      "Triage: Disagreements" = "disagree",
+                      "Triage: Hypothetical" = "hypothetical"
+                    ),
+                    selected = "all",
+                    width = "195px"
+                  )
+                ),
                 shiny::actionButton(
                   ns("btn_add_custom_gene"),
                   "Add Custom Gene",
@@ -876,6 +893,25 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         df <- df[!is.na(df$flag_type) & nzchar(df$flag_type), ]
       }
 
+      triage_val <- if (!is.null(input$triage_filter)) input$triage_filter else "all"
+      if (!identical(triage_val, "all") && nrow(df) > 0) {
+        f_map <- tryCatch(compute_phage_feature_flags(pool, df$phage_id[1], df), error = function(e) list())
+        keep_triage <- vapply(as.character(df$feature_id), function(fid_str) {
+          info <- f_map[[fid_str]]
+          if (is.null(info)) return(FALSE)
+          switch(
+            triage_val,
+            "flagged" = info$flag_count > 0L,
+            "uncurated" = !isTRUE(info$has_manual_decision),
+            "curated" = isTRUE(info$has_manual_decision),
+            "disagree" = "tool_disagreement" %in% info$flag_keys,
+            "hypothetical" = "hypothetical" %in% info$flag_keys,
+            TRUE
+          )
+        }, logical(1))
+        df <- df[keep_triage, , drop = FALSE]
+      }
+
       df
     })
 
@@ -918,6 +954,10 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         ))
       }
 
+      flag_map <- tryCatch(
+        compute_phage_feature_flags(pool, df$phage_id[1], df),
+        error = function(e) list()
+      )
       alt_summary_df <- tryCatch(
         query_phage_alt_start_summary(pool, df$phage_id[1]),
         error = function(e) data.frame(feature_id = integer(0), n_alt = integer(0), has_upstream = integer(0))
@@ -928,58 +968,18 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         integer(0)
       }
 
-      # Query tool disagreement among pharokka, phold, phynteny (suppress if curated or manual primary choice exists)
-      annot_disagree_ids <- tryCatch({
-        ann <- DBI::dbGetQuery(
-          pool,
-          "SELECT a.feature_id, a.tool_source, a.product FROM annotations a JOIN features f ON a.feature_id = f.feature_id WHERE f.phage_id = ? AND LOWER(a.tool_source) IN ('pharokka', 'phold', 'phynteny', 'curated')",
-          params = list(df$phage_id[1])
-        )
-        curated_hist_ids <- if ("annotation_history" %in% DBI::dbListTables(pool)) {
-          h_rows <- DBI::dbGetQuery(
-            pool,
-            "SELECT DISTINCT feature_id FROM annotation_history WHERE phage_id = ? AND action_type = 'curated'",
-            params = list(df$phage_id[1])
-          )
-          as.character(h_rows$feature_id)
-        } else {
-          character(0)
-        }
-        curated_annot_ids <- if (nrow(ann) > 0) {
-          as.character(unique(ann$feature_id[tolower(ann$tool_source) == "curated"]))
-        } else {
-          character(0)
-        }
-        resolved_ids <- unique(c(curated_hist_ids, curated_annot_ids))
-
-        ann <- ann[tolower(ann$tool_source) %in% c("pharokka", "phold", "phynteny"), , drop = FALSE]
-        if (nrow(ann) > 0) {
-          ann$norm_prod <- tolower(trimws(ifelse(is.na(ann$product), "", ann$product)))
-          is_hypo <- !nzchar(ann$norm_prod) | grepl("hypothetical|unknown|uncharacterized", ann$norm_prod, ignore.case = TRUE)
-          ann <- ann[!is_hypo & !(as.character(ann$feature_id) %in% resolved_ids), , drop = FALSE]
-          split_f <- split(ann, ann$feature_id)
-          names(split_f)[vapply(split_f, function(sub_df) {
-            length(unique(tolower(sub_df$tool_source))) >= 2L && length(unique(sub_df$norm_prod)) >= 2L
-          }, logical(1))]
-        } else {
-          character(0)
-        }
-      }, error = function(e) character(0))
-
       alt_starts_col <- character(nrow(df))
       flags_col <- character(nrow(df))
 
       for (i in seq_len(nrow(df))) {
         ft <- df$feature_type[i]
         n_alt <- 0L
-        has_longer_alt <- FALSE
+        fid_key <- as.character(df$feature_id[i])
 
         if (!is.na(ft) && ft == "CDS") {
-          fid_key <- as.character(df$feature_id[i])
           if (fid_key %in% names(alt_summary_map)) {
             row_idx <- alt_summary_map[[fid_key]]
             n_alt <- as.integer(alt_summary_df$n_alt[row_idx])
-            has_longer_alt <- isTRUE(alt_summary_df$has_upstream[row_idx] > 0L)
           }
           alt_starts_col[i] <- if (n_alt > 0L) {
             sprintf("<span class='badge badge-soft-info'>Yes (%d)</span>", n_alt)
@@ -990,15 +990,23 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
           alt_starts_col[i] <- "<span class='text-muted'>-</span>"
         }
 
+        f_info <- flag_map[[fid_key]]
+        f_keys <- if (!is.null(f_info)) f_info$flag_keys else character(0)
         badges <- character(0)
-        if (!is.na(df$flag_type[i]) && nzchar(df$flag_type[i])) {
+        if ("biosafety" %in% f_keys && !is.na(df$flag_type[i]) && nzchar(df$flag_type[i])) {
           badges <- c(badges, format_safety_cell(df$flag_type[i], df$safety_severity[i]))
         }
-        if (has_longer_alt) {
+        if ("longer_alt_start" %in% f_keys) {
           badges <- c(badges, "<span class='badge badge-soft-warning'>Longer Alt Start</span>")
         }
-        if (as.character(df$feature_id[i]) %in% annot_disagree_ids) {
+        if ("tool_disagreement" %in% f_keys) {
           badges <- c(badges, "<span class='badge badge-soft-info'>Tool Disagreement</span>")
+        }
+        if ("seq_qc" %in% f_keys) {
+          badges <- c(badges, "<span class='badge badge-soft-danger'>Seq QC</span>")
+        }
+        if ("hypothetical" %in% f_keys) {
+          badges <- c(badges, "<span class='badge badge-soft-secondary'>Hypothetical</span>")
         }
         flags_col[i] <- if (length(badges) > 0) paste(badges, collapse = " ") else "<span class='text-muted'>-</span>"
       }
@@ -1052,24 +1060,45 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         return()
       }
 
+      suggested_tag <- tryCatch(suggest_custom_locus_tag(pool, pid, start_pos = 0L), error = function(e) paste0(pid, "_custom_001"))
+
       shiny::showModal(shiny::modalDialog(
-        title = paste("Add Custom Gene to", pid),
+        title = paste("Add Custom Gene / Feature to", pid),
         size = "l",
         bslib::layout_columns(
-          col_widths = c(6, 6),
-          shiny::textInput(session$ns("cg_locus_tag"), "Locus Tag *", placeholder = "e.g. custom_001"),
+          col_widths = c(4, 4, 4),
+          shiny::textInput(session$ns("cg_locus_tag"), "Locus Tag *", value = suggested_tag, placeholder = "e.g. custom_001"),
+          shiny::selectInput(
+            session$ns("cg_feature_type"),
+            "Feature Type *",
+            choices = c("CDS", "tRNA", "tmRNA", "CRISPR", "repeat_region"),
+            selected = "CDS"
+          ),
           shiny::textInput(session$ns("cg_gene_symbol"), "Gene Symbol", placeholder = "Optional (e.g. terL)")
         ),
         bslib::layout_columns(
-          col_widths = c(4, 4, 4),
-          shiny::numericInput(session$ns("cg_start_pos"), "Start (0-based bp) *", value = 0, min = 0, step = 1),
+          col_widths = c(3, 3, 3, 3),
+          shiny::selectInput(
+            session$ns("cg_coord_mode"),
+            "Coordinates",
+            choices = c("1-based (GenBank)" = "1based", "0-based (Half-open)" = "0based"),
+            selected = "1based"
+          ),
+          shiny::numericInput(session$ns("cg_start_pos"), "Start (bp) *", value = 1, min = 0, step = 1),
           shiny::numericInput(session$ns("cg_end_pos"), "End (bp) *", value = 300, min = 1, step = 1),
           shiny::selectInput(session$ns("cg_strand"), "Strand *", choices = c("+1 (Forward)" = "1", "-1 (Reverse)" = "-1"), selected = "1")
         ),
         shiny::textInput(session$ns("cg_product"), "Product / Description", value = "hypothetical protein"),
+        shiny::textAreaInput(
+          session$ns("cg_nt_seq"),
+          "Nucleotide Sequence (Optional Fallback)",
+          placeholder = "Leave blank to auto-extract from phage genome; paste raw DNA/FASTA if genome sequence is unavailable.",
+          rows = 2
+        ),
+        shiny::uiOutput(session$ns("cg_preview_ui")),
         shiny::p(
           class = "text-muted fs-8 mb-0",
-          "Nucleotide (nt_seq) and translated amino acid (aa_seq, transl_table = 11) sequences are automatically extracted from the phage genome using the specified coordinates and strand."
+          "For CDS features, nucleotide (nt_seq) and translated amino acid (aa_seq, transl_table = 11) sequences are automatically extracted and PHROG category is inferred from the product."
         ),
         footer = shiny::tagList(
           shiny::modalButton("Cancel"),
@@ -1090,6 +1119,9 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
 
       st_val <- suppressWarnings(as.integer(input$cg_start_pos))
       en_val <- suppressWarnings(as.integer(input$cg_end_pos))
+      if (identical(input$cg_coord_mode, "1based") && !is.na(st_val)) {
+        st_val <- st_val - 1L
+      }
       str_val <- suppressWarnings(as.integer(input$cg_strand))
 
       ok <- tryCatch({
@@ -1101,7 +1133,9 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
           end_pos = en_val,
           strand = str_val,
           product = input$cg_product,
-          gene_symbol = input$cg_gene_symbol
+          nt_seq = input$cg_nt_seq,
+          gene_symbol = input$cg_gene_symbol,
+          feature_type = input$cg_feature_type
         )
         TRUE
       }, error = function(e) {
@@ -1119,6 +1153,105 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
           session = session
         )
       }
+    })
+
+    # Live preview for Add Custom Gene modal (bounds, overlaps, and ORF QC)
+    output$cg_preview_ui <- shiny::renderUI({
+      pid <- selected_phage_id()
+      st_raw <- suppressWarnings(as.integer(input$cg_start_pos))
+      en_raw <- suppressWarnings(as.integer(input$cg_end_pos))
+      str_val <- suppressWarnings(as.integer(input$cg_strand))
+      ft_val <- if (!is.null(input$cg_feature_type) && nzchar(input$cg_feature_type)) input$cg_feature_type else "CDS"
+      if (is.null(pid) || is.na(st_raw) || is.na(en_raw) || is.na(str_val)) return(NULL)
+
+      st0 <- if (identical(input$cg_coord_mode, "1based")) st_raw - 1L else st_raw
+      if (st0 < 0L || en_raw <= st0) {
+        return(shiny::div(class = "alert alert-warning py-1 px-2 fs-8 mb-2", "Invalid range: End must be greater than Start (0-based >= 0)."))
+      }
+
+      phage_meta <- tryCatch(
+        DBI::dbGetQuery(pool, "SELECT genome_length, topology FROM phages WHERE phage_id = ? LIMIT 1", params = list(pid)),
+        error = function(e) data.frame()
+      )
+      g_len <- if (nrow(phage_meta) > 0) suppressWarnings(as.integer(phage_meta$genome_length[1])) else NA_integer_
+      is_circular <- nrow(phage_meta) > 0 && !is.na(phage_meta$topology[1]) &&
+        identical(tolower(trimws(phage_meta$topology[1])), "circular")
+      if (!is.na(g_len) && g_len > 0L) {
+        if (is_circular) {
+          if (st0 >= g_len || (en_raw - st0) > g_len) {
+            return(shiny::div(
+              class = "alert alert-danger py-1 px-2 fs-8 mb-2",
+              sprintf("Out of bounds: circular start (%d) must be < %d and span <= %d bp.", st0, g_len, g_len)
+            ))
+          }
+        } else if (en_raw > g_len) {
+          return(shiny::div(
+            class = "alert alert-danger py-1 px-2 fs-8 mb-2",
+            sprintf("Out of bounds: End (%d bp) exceeds genome length (%d bp).", en_raw, g_len)
+          ))
+        }
+      }
+
+      overlaps <- tryCatch(
+        DBI::dbGetQuery(
+          pool,
+          "SELECT locus_tag FROM features WHERE phage_id = ? AND start_pos < ? AND end_pos > ? LIMIT 5",
+          params = list(pid, en_raw, st0)
+        ),
+        error = function(e) data.frame()
+      )
+
+      bp_len <- en_raw - st0
+      pasted_raw <- if (!is.null(input$cg_nt_seq)) trimws(as.character(input$cg_nt_seq)) else ""
+      sub_nt <- NULL
+      if (nzchar(pasted_raw)) {
+        lines <- strsplit(pasted_raw, "\r?\n")[[1]]
+        lines <- lines[!grepl("^\\s*>", lines)]
+        sub_nt <- toupper(gsub("[^A-Za-z]", "", paste(lines, collapse = "")))
+      } else {
+        gseq <- tryCatch(load_phage_genome_seq(pool, pid), error = function(e) NULL)
+        if (!is.null(gseq) && length(gseq) == 1 && !is.na(gseq) && nzchar(gseq)) {
+          gseq_len <- nchar(gseq)
+          if (en_raw <= gseq_len) {
+            sub_nt <- substr(gseq, st0 + 1L, en_raw)
+          } else if (is_circular && st0 < gseq_len && (en_raw - st0) <= gseq_len) {
+            sub_nt <- paste0(substr(gseq, st0 + 1L, gseq_len), substr(gseq, 1L, en_raw - gseq_len))
+          } else {
+            sub_nt <- NULL
+          }
+          if (!is.null(sub_nt) && nzchar(sub_nt)) {
+            if (str_val == -1L && exists("reverse_complement_dna", mode = "function")) {
+              sub_nt <- reverse_complement_dna(sub_nt)
+            }
+            sub_nt <- toupper(sub_nt)
+          }
+        }
+      }
+
+      warnings_list <- character(0)
+      if (nrow(overlaps) > 0) {
+        warnings_list <- c(warnings_list, paste("Overlaps existing feature(s):", paste(overlaps$locus_tag, collapse = ", ")))
+      }
+
+      summary_txt <- sprintf("0-based [%d, %d) | %d bp | Type: %s", st0, en_raw, bp_len, ft_val)
+      if (!is.null(sub_nt) && nzchar(sub_nt) && identical(ft_val, "CDS")) {
+        aa_prev <- tryCatch(translate_dna(sub_nt), error = function(e) "")
+        aa_show <- if (nchar(aa_prev) > 40) paste0(substr(aa_prev, 1, 40), "...") else aa_prev
+        qc_warns <- evaluate_feature_seq_qc("CDS", sub_nt, aa_prev)
+        warnings_list <- c(warnings_list, qc_warns)
+        summary_txt <- sprintf("%s | %d aa | Start: %s | AA: %s",
+                               summary_txt, nchar(sub("\\*$", "", aa_prev)), substr(sub_nt, 1, 3), aa_show)
+      }
+
+      shiny::tagList(
+        shiny::div(class = "bg-light border rounded p-2 mb-2 fs-8 font-monospace", summary_txt),
+        if (length(warnings_list) > 0) {
+          shiny::div(
+            class = "alert alert-warning py-1 px-2 fs-8 mb-2",
+            shiny::tags$strong("Warnings: "), paste(warnings_list, collapse = " | ")
+          )
+        }
+      )
     })
 
     # Track row selection in features table
@@ -1271,6 +1404,7 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
     blast_current_rid <- shiny::reactiveVal(NULL)
     active_blast_seq <- shiny::reactiveVal(NULL)
     active_blast_label <- shiny::reactiveVal("Annotated Start")
+    blast_cache <- shiny::reactiveValues()
 
     # 3D Structure Resolution state
     structure_status <- shiny::reactiveVal("idle") # 'idle', 'loading', 'loaded', 'not_found', 'error'
@@ -1279,15 +1413,26 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
     structure_esmfold_reason <- shiny::reactiveVal(NULL)
     registered_rewind_ids <- shiny::reactiveVal(character(0))
 
-    # Reset blast, alt-start & structure state when locus changes
+    # Restore cached BLAST hits (or reset) & reset structure state when locus changes
     shiny::observeEvent(current_selected_locus(), {
-      blast_status("idle")
-      blast_hits(data.frame())
-      blast_error_msg("")
-      blast_progress_msg("Connecting to NCBI QBlast...")
-      blast_current_rid(NULL)
-      active_blast_seq(NULL)
-      active_blast_label("Annotated Start")
+      loc <- current_selected_locus()
+      cached <- if (!is.null(loc) && nzchar(loc)) blast_cache[[loc]] else NULL
+      if (!is.null(cached) && is.data.frame(cached$hits)) {
+        blast_hits(cached$hits)
+        blast_status("done")
+        blast_error_msg("")
+        blast_current_rid(NULL)
+        active_blast_seq(cached$seq)
+        active_blast_label(cached$label)
+      } else {
+        blast_status("idle")
+        blast_hits(data.frame())
+        blast_error_msg("")
+        blast_progress_msg("Connecting to NCBI QBlast...")
+        blast_current_rid(NULL)
+        active_blast_seq(NULL)
+        active_blast_label("Annotated Start")
+      }
 
       structure_status("idle")
       structure_model_data(NULL)
@@ -1391,6 +1536,24 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
 
       current_locus <- f$locus_tag
       current_phage <- f$phage_id
+
+      filtered_df_nav <- features_filtered()
+      cur_idx <- if (nrow(filtered_df_nav) > 0) which(filtered_df_nav$locus_tag == current_locus)[1] else NA_integer_
+      nav_pos_lbl <- if (!is.na(cur_idx)) sprintf("%d of %d", cur_idx, nrow(filtered_df_nav)) else ""
+      inspector_nav_bar <- shiny::div(
+        class = "d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom flex-wrap gap-2",
+        shiny::div(
+          class = "d-flex align-items-center gap-2",
+          shiny::tags$code(class = "fs-6 fw-bold text-primary", current_locus),
+          if (nzchar(nav_pos_lbl)) shiny::tags$span(class = "badge badge-soft-neutral", nav_pos_lbl)
+        ),
+        shiny::div(
+          class = "d-flex align-items-center gap-2",
+          shiny::actionButton(session$ns("btn_prev_feature"), "Prev", class = "btn btn-xs btn-outline-secondary", icon = shiny::icon("chevron-left")),
+          shiny::actionButton(session$ns("btn_next_feature"), "Next", class = "btn btn-xs btn-outline-secondary", icon = shiny::icon("chevron-right")),
+          shiny::actionButton(session$ns("btn_next_flagged_feature"), "Next Flagged", class = "btn btn-xs btn-outline-warning", icon = shiny::icon("flag"))
+        )
+      )
 
       # Query multi-tool annotations and co-localized safety flags
       annots_df <- tryCatch(
@@ -1675,11 +1838,45 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
       phyn_metrics <- render_tool_metrics(phynteny_row, get_tool_notes("phynteny"))
       col_phynteny <- render_tool_block("Synteny", "badge-soft-success", phyn_source, phyn_prod, phyn_id, phyn_cat, phyn_metrics, is_primary = phyn_primary, switch_btn_id = if (nrow(phynteny_row) > 0) "btn_set_primary_phynteny" else NULL)
 
+      phrog_choices <- if (exists("get_phrog_color_map", mode = "function")) {
+        c("Auto-infer from product" = "", stats::setNames(names(get_phrog_color_map()), names(get_phrog_color_map())))
+      } else {
+        c("Auto-infer from product" = "", "unknown function" = "unknown function")
+      }
+      cur_prod_val <- if (!is.null(f$product) && !is.na(f$product)) as.character(f$product[1]) else ""
+      cur_cat_val <- if (!is.null(f$phrog_category) && !is.na(f$phrog_category)) as.character(f$phrog_category[1]) else ""
+      if (!(cur_cat_val %in% phrog_choices)) cur_cat_val <- ""
+
+      manual_curation_card <- shiny::div(
+        class = "card border rounded-3 p-3 bg-white shadow-xs mb-3",
+        shiny::div(
+          class = "d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2",
+          shiny::tags$h6(class = "mb-0 fw-bold text-main d-flex align-items-center gap-2", shiny::icon("pen"), "Manual Annotation Curation"),
+          shiny::tags$span(class = "text-muted fs-8", "Saves as primary 'curated' call and records in Annotation History")
+        ),
+        bslib::layout_columns(
+          col_widths = c(5, 4, 3),
+          shiny::textInput(session$ns("manual_curate_product"), "Product Description *", value = cur_prod_val, placeholder = "e.g. terminase large subunit"),
+          shiny::selectInput(session$ns("manual_curate_category"), "PHROG Functional Category", choices = phrog_choices, selected = cur_cat_val),
+          shiny::textInput(session$ns("manual_curate_notes"), "Notes", value = "", placeholder = "Optional curator note")
+        ),
+        shiny::div(
+          class = "d-flex justify-content-end gap-2 mt-1",
+          shiny::actionButton(
+            session$ns("btn_save_manual_annot"),
+            "Save Manual Annotation",
+            class = "btn btn-sm btn-primary",
+            icon = shiny::icon("save")
+          )
+        )
+      )
+
       tab_multi_tool <- bslib::nav_panel(
         title = shiny::div(class = "d-flex align-items-center gap-1", shiny::icon("columns"), "Annotation Consensus"),
         value = "tab_multi_tool",
         shiny::div(
           class = "p-3",
+          manual_curation_card,
           shiny::p(
             class = "text-muted fs-7 mb-3",
             "Side-by-side comparison across the three annotation types \u2014 Sequence, Structure, and Synteny \u2014 showing the source application each annotation was pulled from."
@@ -1867,26 +2064,28 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
       }
       has_longer_alt <- nrow(longer_alts_df) > 0
 
-      hist_df_flag_check <- tryCatch(query_annotation_history(pool, f$feature_id), error = function(e) data.frame())
-      has_manual_decision <- (nrow(annots_df) > 0 && any(tolower(annots_df$tool_source) == "curated")) ||
-                             (nrow(hist_df_flag_check) > 0 && any(hist_df_flag_check$action_type == "curated"))
+      # Unified Feature Flags (single source of truth via compute_phage_feature_flags)
+      f_flag_row <- f
+      f_flag_row$flag_type <- if (has_safety_flag) paste(unique(safety_df$flag_type), collapse = ",") else NA_character_
+      f_flag_row$safety_severity <- if (has_safety_flag) safety_df$severity[1] else NA_character_
+      f_flag_res <- tryCatch(
+        compute_phage_feature_flags(pool, f$phage_id, f_flag_row)[[as.character(f$feature_id)]],
+        error = function(e) list(flag_keys = character(0), flag_count = 0L, seq_qc_issues = character(0), has_manual_decision = FALSE)
+      )
+      active_keys <- if (!is.null(f_flag_res$flag_keys)) f_flag_res$flag_keys else character(0)
+      show_safety_card <- "biosafety" %in% active_keys && has_safety_flag
+      show_alt_card <- "longer_alt_start" %in% active_keys && nrow(longer_alts_df) > 0
+      show_disagree_card <- "tool_disagreement" %in% active_keys
+      show_qc_card <- "seq_qc" %in% active_keys && length(f_flag_res$seq_qc_issues) > 0
+      show_hypo_card <- "hypothetical" %in% active_keys
 
       tool_annots_only <- if (nrow(annots_df) > 0) {
         annots_df[tolower(annots_df$tool_source) %in% c("pharokka", "phold", "phynteny"), , drop = FALSE]
       } else {
         data.frame()
       }
-      has_tool_disagreement <- FALSE
-      if (!has_manual_decision && nrow(tool_annots_only) >= 2) {
-        norm_p <- tolower(trimws(ifelse(is.na(tool_annots_only$product), "", tool_annots_only$product)))
-        valid_idx <- nzchar(norm_p) & !grepl("hypothetical|unknown|uncharacterized", norm_p, ignore.case = TRUE)
-        if (sum(valid_idx) >= 2) {
-          has_tool_disagreement <- length(unique(tolower(tool_annots_only$tool_source[valid_idx]))) >= 2L &&
-                                   length(unique(norm_p[valid_idx])) >= 2L
-        }
-      }
 
-      flag_count <- as.integer(has_safety_flag) + as.integer(has_longer_alt) + as.integer(has_tool_disagreement)
+      flag_count <- length(active_keys)
       tab_flags <- if (flag_count > 0L) {
         bslib::nav_panel(
           title = shiny::div(
@@ -1898,13 +2097,27 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
           value = "tab_flags",
           shiny::div(
             class = "p-3 d-flex flex-column gap-3",
-            if (has_safety_flag) {
+            shiny::div(
+              class = "d-flex justify-content-between align-items-center flex-wrap gap-2",
+              shiny::tags$span(class = "text-muted fs-7", sprintf("%d active flag(s) for %s. Resolve or mark reviewed to clear.", flag_count, f$locus_tag)),
+              shiny::actionButton(
+                session$ns("btn_dismiss_flag_all"),
+                "Dismiss All Flags",
+                class = "btn btn-xs btn-outline-secondary",
+                icon = shiny::icon("check-double")
+              )
+            ),
+            if (show_safety_card) {
               shiny::div(
                 class = "card border-danger-subtle rounded-3 p-3 bg-white shadow-xs",
                 shiny::div(
-                  class = "d-flex justify-content-between align-items-center mb-2",
+                  class = "d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2",
                   shiny::tags$h6(class = "mb-0 fw-bold text-danger d-flex align-items-center gap-2", shiny::icon("shield-alt"), "Biosafety Alerts"),
-                  shiny::tags$span(class = "badge badge-soft-danger", paste(nrow(safety_df), "Alert(s)"))
+                  shiny::div(
+                    class = "d-flex align-items-center gap-2",
+                    shiny::tags$span(class = "badge badge-soft-danger", paste(nrow(safety_df), "Alert(s)")),
+                    shiny::actionButton(session$ns("btn_dismiss_flag_biosafety"), "Mark Reviewed", class = "btn btn-xs btn-outline-secondary", icon = shiny::icon("check"))
+                  )
                 ),
                 shiny::tags$ul(
                   class = "mb-0 ps-3 fs-7",
@@ -1918,18 +2131,22 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
                 )
               )
             },
-            if (has_longer_alt) {
+            if (show_alt_card) {
               max_delta <- max(longer_alts_df$protein_len - curr_aa_len, na.rm = TRUE)
               shiny::div(
                 class = "card border-warning-subtle rounded-3 p-3 bg-white shadow-xs",
                 shiny::div(
                   class = "d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2",
                   shiny::tags$h6(class = "mb-0 fw-bold text-warning-emphasis d-flex align-items-center gap-2", shiny::icon("dna"), "Longer Alternative Start Available"),
-                  shiny::actionButton(
-                    session$ns("btn_jump_tab_alt_starts"),
-                    "Open Alternative Starts",
-                    class = "btn btn-xs btn-outline-primary",
-                    icon = shiny::icon("arrow-right")
+                  shiny::div(
+                    class = "d-flex align-items-center gap-2",
+                    shiny::actionButton(session$ns("btn_dismiss_flag_longer_alt_start"), "Keep Current Start", class = "btn btn-xs btn-outline-secondary", icon = shiny::icon("check")),
+                    shiny::actionButton(
+                      session$ns("btn_jump_tab_alt_starts"),
+                      "Open Alternative Starts",
+                      class = "btn btn-xs btn-outline-primary",
+                      icon = shiny::icon("arrow-right")
+                    )
                   )
                 ),
                 shiny::p(
@@ -1941,7 +2158,7 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
                 )
               )
             },
-            if (has_tool_disagreement) {
+            if (show_disagree_card) {
               shiny::div(
                 class = "card border-info-subtle rounded-3 p-3 bg-white shadow-xs",
                 shiny::div(
@@ -1971,6 +2188,48 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
                       shiny::tags$strong(toupper(tr$tool_source)), ": ", tr$product
                     )
                   })
+                )
+              )
+            },
+            if (show_qc_card) {
+              shiny::div(
+                class = "card border-danger-subtle rounded-3 p-3 bg-white shadow-xs",
+                shiny::div(
+                  class = "d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2",
+                  shiny::tags$h6(class = "mb-0 fw-bold text-danger d-flex align-items-center gap-2", shiny::icon("exclamation-triangle"), "Sequence QC Alert"),
+                  shiny::actionButton(session$ns("btn_dismiss_flag_seq_qc"), "Mark Reviewed", class = "btn btn-xs btn-outline-secondary", icon = shiny::icon("check"))
+                ),
+                shiny::tags$ul(
+                  class = "mb-0 ps-3 fs-7",
+                  lapply(f_flag_res$seq_qc_issues, function(msg) shiny::tags$li(msg))
+                )
+              )
+            },
+            if (show_hypo_card) {
+              shiny::div(
+                class = "card border-secondary-subtle rounded-3 p-3 bg-white shadow-xs",
+                shiny::div(
+                  class = "d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2",
+                  shiny::tags$h6(class = "mb-0 fw-bold text-main d-flex align-items-center gap-2", shiny::icon("question-circle"), "Unannotated Hypothetical Protein"),
+                  shiny::div(
+                    class = "d-flex align-items-center gap-2",
+                    shiny::actionButton(
+                      session$ns("btn_confirm_hypothetical_flag"),
+                      "Confirm Hypothetical & Clear Flag",
+                      class = "btn btn-xs btn-outline-success",
+                      icon = shiny::icon("check")
+                    ),
+                    shiny::actionButton(
+                      session$ns("btn_jump_tab_consensus"),
+                      "Annotate Manually",
+                      class = "btn btn-xs btn-outline-primary",
+                      icon = shiny::icon("pen")
+                    )
+                  )
+                ),
+                shiny::p(
+                  class = "fs-7 text-muted mb-0",
+                  "No functional annotation beyond 'hypothetical protein' has been curated yet. Run BLAST, enter a manual annotation, or confirm it is staying hypothetical to clear this flag."
                 )
               )
             }
@@ -2070,6 +2329,7 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
       ))
 
       shiny::tags$div(
+        inspector_nav_bar,
         safety_banner,
         coords_strip,
         bslib::card(
@@ -2081,6 +2341,121 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         )
       )
     })
+
+    # Manual annotation save observer
+    shiny::observeEvent(input$btn_save_manual_annot, {
+      f <- inspector_feature()
+      if (is.null(f)) return()
+      prod_val <- if (is.null(input$manual_curate_product)) "" else trimws(as.character(input$manual_curate_product))
+      if (!nzchar(prod_val)) {
+        shiny::showNotification("Product description cannot be empty.", type = "warning", session = session)
+        return()
+      }
+      cat_val <- if (!is.null(input$manual_curate_category) && nzchar(trimws(input$manual_curate_category))) {
+        trimws(input$manual_curate_category)
+      } else {
+        NULL
+      }
+      note_val <- if (!is.null(input$manual_curate_notes) && nzchar(trimws(input$manual_curate_notes))) {
+        trimws(input$manual_curate_notes)
+      } else {
+        "User-curated manually"
+      }
+      ok <- tryCatch({
+        curate_feature_annotation(
+          pool = pool,
+          locus_tag = f$locus_tag,
+          chosen_product = prod_val,
+          notes = note_val,
+          phrog_category = cat_val
+        )
+        TRUE
+      }, error = function(e) {
+        shiny::showNotification(paste("Failed to save manual annotation:", e$message), type = "error", session = session)
+        FALSE
+      })
+      if (isTRUE(ok)) {
+        curation_trigger(curation_trigger() + 1)
+        shiny::showNotification(sprintf("Saved manual annotation '%s' for %s.", prod_val, f$locus_tag), type = "message", session = session)
+      }
+    }, ignoreInit = TRUE)
+
+    # Flag dismissal & hypothetical confirmation observers
+    lapply(c("all", "biosafety", "longer_alt_start", "seq_qc"), function(fkey) {
+      btn_id <- paste0("btn_dismiss_flag_", fkey)
+      shiny::observeEvent(input[[btn_id]], {
+        f <- inspector_feature()
+        if (is.null(f)) return()
+        ok <- tryCatch({
+          dismiss_feature_flag(pool, f$feature_id, f$phage_id, flag_key = fkey, notes = "Reviewed in Pharos Inspector")
+          TRUE
+        }, error = function(e) {
+          shiny::showNotification(paste("Failed to dismiss flag:", e$message), type = "error", session = session)
+          FALSE
+        })
+        if (isTRUE(ok)) {
+          curation_trigger(curation_trigger() + 1)
+          shiny::showNotification(sprintf("Cleared '%s' flag for %s.", fkey, f$locus_tag), type = "message", session = session)
+        }
+      }, ignoreInit = TRUE)
+    })
+
+    shiny::observeEvent(input$btn_confirm_hypothetical_flag, {
+      f <- inspector_feature()
+      if (is.null(f)) return()
+      ok <- tryCatch({
+        dismiss_feature_flag(pool, f$feature_id, f$phage_id, flag_key = "hypothetical", notes = "Confirmed hypothetical protein")
+        TRUE
+      }, error = function(e) {
+        shiny::showNotification(paste("Failed to confirm hypothetical:", e$message), type = "error", session = session)
+        FALSE
+      })
+      if (isTRUE(ok)) {
+        curation_trigger(curation_trigger() + 1)
+        shiny::showNotification(sprintf("Confirmed %s as hypothetical and cleared flag.", f$locus_tag), type = "message", session = session)
+      }
+    }, ignoreInit = TRUE)
+
+    # Stepper navigation observers (Prev / Next / Next Flagged)
+    shiny::observeEvent(input$btn_prev_feature, {
+      df <- features_filtered()
+      if (nrow(df) == 0) return()
+      cur_loc <- current_selected_locus()
+      idx <- which(df$locus_tag == cur_loc)[1]
+      if (is.na(idx)) idx <- 1L
+      target_idx <- if (idx > 1L) idx - 1L else nrow(df)
+      current_selected_locus(df$locus_tag[target_idx])
+    }, ignoreInit = TRUE)
+
+    shiny::observeEvent(input$btn_next_feature, {
+      df <- features_filtered()
+      if (nrow(df) == 0) return()
+      cur_loc <- current_selected_locus()
+      idx <- which(df$locus_tag == cur_loc)[1]
+      if (is.na(idx)) idx <- 0L
+      target_idx <- if (idx < nrow(df)) idx + 1L else 1L
+      current_selected_locus(df$locus_tag[target_idx])
+    }, ignoreInit = TRUE)
+
+    shiny::observeEvent(input$btn_next_flagged_feature, {
+      df <- raw_features_data()
+      if (nrow(df) == 0) return()
+      f_map <- tryCatch(compute_phage_feature_flags(pool, df$phage_id[1], df), error = function(e) list())
+      flagged_idx <- which(vapply(as.character(df$feature_id), function(fid_str) {
+        info <- f_map[[fid_str]]
+        !is.null(info) && info$flag_count > 0L
+      }, logical(1)))
+      if (length(flagged_idx) == 0L) {
+        shiny::showNotification("All features are clear — zero remaining flags!", type = "message", session = session)
+        return()
+      }
+      cur_loc <- current_selected_locus()
+      cur_idx <- which(df$locus_tag == cur_loc)[1]
+      if (is.na(cur_idx)) cur_idx <- 0L
+      next_hits <- flagged_idx[flagged_idx > cur_idx]
+      target_idx <- if (length(next_hits) > 0L) next_hits[1] else flagged_idx[1]
+      current_selected_locus(df$locus_tag[target_idx])
+    }, ignoreInit = TRUE)
 
     # Jump shortcuts from Flags tab
     shiny::observeEvent(input$btn_jump_tab_alt_starts, {
@@ -3118,6 +3493,11 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
       if (!is.null(hits) && nrow(hits) > 0) {
         blast_hits(hits)
         blast_status("done")
+        blast_cache[[f$locus_tag]] <- list(
+          hits = hits,
+          seq = active_blast_seq(),
+          label = active_blast_label()
+        )
         shiny::showNotification(sprintf("BLAST complete! Retrieved %d candidate hits.", nrow(hits)), type = "message", duration = 4)
       } else if (is.null(hits)) {
         blast_status("error")

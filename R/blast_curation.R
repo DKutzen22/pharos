@@ -398,6 +398,8 @@ mock_blast_results <- function(sequence, program = "blastp", max_hits = 5) {
 #' @param evalue Alignment E-value (numeric or NULL).
 #' @param bitscore Alignment bit score (numeric or NULL).
 #' @param notes Custom curator notes (defaults to 'User-curated via NCBI BLAST').
+#' @param phrog_category Optional explicit PHROG functional category; when NULL,
+#'   inferred from \code{chosen_product}.
 #' @return Invisible TRUE on success.
 #' @export
 curate_feature_annotation <- function(pool,
@@ -406,13 +408,16 @@ curate_feature_annotation <- function(pool,
                                       chosen_accession = NULL,
                                       evalue = NULL,
                                       bitscore = NULL,
-                                      notes = "User-curated via NCBI BLAST") {
+                                      notes = "User-curated via NCBI BLAST",
+                                      phrog_category = NULL) {
   stopifnot(!is.null(pool), !is.null(locus_tag), nzchar(trimws(locus_tag)))
   stopifnot(!is.null(chosen_product), nzchar(trimws(chosen_product)))
 
   clean_locus <- trimws(locus_tag)
   clean_prod  <- trimws(chosen_product)
-  inferred_cat <- if (exists("infer_phrog_category", mode = "function")) {
+  inferred_cat <- if (!is.null(phrog_category) && nzchar(trimws(as.character(phrog_category[1])))) {
+    trimws(as.character(phrog_category[1]))
+  } else if (exists("infer_phrog_category", mode = "function")) {
     infer_phrog_category(clean_prod)
   } else {
     "unknown function"

@@ -1187,6 +1187,50 @@ update_phage_metadata <- function(pool,
 #' @param gene_symbol Optional short gene symbol.
 #' @return Invisibly returns the newly created \code{feature_id}.
 #' @export
+#' Suggest a Unique Location-Aware Custom Locus Tag
+#'
+#' @param pool A \code{pool} or \code{DBI} database connection.
+#' @param phage_id Phage identifier.
+#' @param start_pos Optional 0-based start coordinate used to place a suffix tag
+#'   after the nearest preceding feature.
+#' @return Character scalar locus tag guaranteed not to exist in \code{features}.
+#' @export
+suggest_custom_locus_tag <- function(pool, phage_id, start_pos = NULL) {
+  stopifnot(!is.null(pool), !is.null(phage_id), nzchar(trimws(phage_id)))
+  p_id <- trimws(as.character(phage_id[1]))
+
+  existing_all <- tryCatch(
+    DBI::dbGetQuery(pool, "SELECT locus_tag FROM features")$locus_tag,
+    error = function(e) character(0)
+  )
+
+  if (!is.null(start_pos) && !is.na(start_pos)) {
+    st <- as.integer(start_pos[1])
+    prev_df <- tryCatch(
+      DBI::dbGetQuery(
+        pool,
+        "SELECT locus_tag FROM features WHERE phage_id = ? AND start_pos <= ? ORDER BY start_pos DESC LIMIT 1",
+        params = list(p_id, st)
+      ),
+      error = function(e) data.frame()
+    )
+    if (nrow(prev_df) > 0 && nzchar(trimws(prev_df$locus_tag[1]))) {
+      base_tag <- trimws(prev_df$locus_tag[1])
+      for (sfx in letters) {
+        cand <- paste0(base_tag, sfx)
+        if (!(cand %in% existing_all)) return(cand)
+      }
+    }
+  }
+
+  idx <- 1L
+  repeat {
+    cand <- sprintf("%s_custom_%03d", p_id, idx)
+    if (!(cand %in% existing_all)) return(cand)
+    idx <- idx + 1L
+  }
+}
+
 insert_custom_gene <- function(pool,
                                phage_id,
                                locus_tag,
@@ -1196,7 +1240,8 @@ insert_custom_gene <- function(pool,
                                product = "hypothetical protein",
                                nt_seq = NULL,
                                aa_seq = NULL,
-                               gene_symbol = NULL) {
+                               gene_symbol = NULL,
+                               feature_type = "CDS") {
   stopifnot(!is.null(pool), !is.null(phage_id), nzchar(trimws(phage_id)))
   stopifnot(!is.null(locus_tag), nzchar(trimws(locus_tag)))
 
@@ -1205,6 +1250,15 @@ insert_custom_gene <- function(pool,
   st <- as.integer(start_pos[1])
   en <- as.integer(end_pos[1])
   str_val <- as.integer(strand[1])
+  ft_val <- if (!is.null(feature_type) && nzchar(trimws(as.character(feature_type[1])))) {
+    trimws(as.character(feature_type[1]))
+  } else {
+    "CDS"
+  }
+  valid_fts <- c("CDS", "tRNA", "tmRNA", "CRISPR", "repeat_region")
+  if (!(ft_val %in% valid_fts)) {
+    stop("Invalid feature_type '", ft_val, "'. Must be one of: ", paste(valid_fts, collapse = ", "), ".")
+  }
 
   if (is.na(st) || is.na(en) || st < 0L || en <= st) {
     stop("Invalid coordinates: require 0 <= start_pos < end_pos.")
@@ -1214,21 +1268,35 @@ insert_custom_gene <- function(pool,
   }
 
   nt_val <- if (!is.null(nt_seq) && length(nt_seq) > 0 && !is.na(nt_seq[1]) && nzchar(trimws(nt_seq[1]))) {
-    trimws(as.character(nt_seq[1]))
+    lines <- strsplit(as.character(nt_seq[1]), "\r?\n")[[1]]
+    lines <- lines[!grepl("^\\s*>", lines)]
+    cleaned_nt <- toupper(gsub("[^A-Za-z]", "", paste(lines, collapse = "")))
+    if (nzchar(cleaned_nt)) cleaned_nt else NA_character_
   } else {
     NA_character_
   }
 
   # Auto-extract nt_seq from genome sequence if not explicitly provided
-  gseq <- NULL
+  gseq <- tryCatch(load_phage_genome_seq(pool, p_id), error = function(e) NULL)
   if (is.na(nt_val)) {
-    gseq <- tryCatch(load_phage_genome_seq(pool, p_id), error = function(e) NULL)
-    if (!is.null(gseq) && length(gseq) == 1 && !is.na(gseq) && nzchar(gseq) && en <= nchar(gseq)) {
-      sub_nt <- substr(gseq, st + 1L, en)
-      if (str_val == -1L) {
-        sub_nt <- reverse_complement_dna(sub_nt)
+    if (!is.null(gseq) && length(gseq) == 1 && !is.na(gseq) && nzchar(gseq)) {
+      gseq_len <- nchar(gseq)
+      if (en <= gseq_len) {
+        sub_nt <- substr(gseq, st + 1L, en)
+      } else if (st < gseq_len && (en - st) <= gseq_len) {
+        # Circular origin-spanning slice
+        tail_part <- substr(gseq, st + 1L, gseq_len)
+        head_part <- substr(gseq, 1L, en - gseq_len)
+        sub_nt <- paste0(tail_part, head_part)
+      } else {
+        sub_nt <- ""
       }
-      if (nzchar(sub_nt)) nt_val <- toupper(sub_nt)
+      if (nzchar(sub_nt)) {
+        if (str_val == -1L) {
+          sub_nt <- reverse_complement_dna(sub_nt)
+        }
+        nt_val <- toupper(sub_nt)
+      }
     }
   }
 
@@ -1238,7 +1306,7 @@ insert_custom_gene <- function(pool,
     NA_character_
   }
 
-  if (is.na(aa_val) && !is.na(nt_val)) {
+  if (identical(ft_val, "CDS") && is.na(aa_val) && !is.na(nt_val)) {
     translated <- translate_dna(nt_val, start_is_methionine = TRUE)
     if (nzchar(translated)) aa_val <- translated
   }
@@ -1247,6 +1315,12 @@ insert_custom_gene <- function(pool,
     trimws(as.character(product[1]))
   } else {
     "hypothetical protein"
+  }
+
+  phrog_cat <- if (identical(ft_val, "CDS") && exists("infer_phrog_category", mode = "function")) {
+    infer_phrog_category(prod_val)
+  } else {
+    "unknown function"
   }
 
   gene_sym <- if (!is.null(gene_symbol) && length(gene_symbol) > 0 && !is.na(gene_symbol[1]) && nzchar(trimws(gene_symbol[1]))) {
@@ -1258,13 +1332,28 @@ insert_custom_gene <- function(pool,
   new_fid <- NA_integer_
 
   pool::poolWithTransaction(pool, function(con) {
-    phage_exists <- DBI::dbGetQuery(
+    phage_row <- DBI::dbGetQuery(
       con,
-      "SELECT 1 FROM phages WHERE phage_id = ? LIMIT 1",
+      "SELECT genome_length, topology FROM phages WHERE phage_id = ? LIMIT 1",
       params = list(p_id)
     )
-    if (nrow(phage_exists) == 0) {
+    if (nrow(phage_row) == 0) {
       stop("No phage found with phage_id: ", p_id)
+    }
+
+    g_len <- suppressWarnings(as.integer(phage_row$genome_length[1]))
+    if (!is.null(gseq) && length(gseq) == 1 && !is.na(gseq) && nzchar(gseq)) {
+      g_len <- if (is.na(g_len) || g_len <= 0L) nchar(gseq) else min(g_len, nchar(gseq))
+    }
+    is_circular <- !is.na(phage_row$topology[1]) && identical(tolower(trimws(phage_row$topology[1])), "circular")
+    if (!is.na(g_len) && g_len > 0L) {
+      if (is_circular) {
+        if (st >= g_len || (en - st) > g_len) {
+          stop(sprintf("Invalid circular coordinates: start_pos (%d) must be < genome_length (%d) and span <= %d bp.", st, g_len, g_len))
+        }
+      } else if (en > g_len) {
+        stop(sprintf("Invalid coordinates: end_pos (%d) exceeds genome length (%d bp).", en, g_len))
+      }
     }
 
     lt_exists <- DBI::dbGetQuery(
@@ -1281,17 +1370,17 @@ insert_custom_gene <- function(pool,
       "INSERT INTO features (
          phage_id, locus_tag, feature_type, start_pos, end_pos, strand,
          is_partial, nt_seq, aa_seq, gene_symbol
-       ) VALUES (?, ?, 'CDS', ?, ?, ?, 0, ?, ?, ?)",
-      params = list(p_id, l_tag, st, en, str_val, nt_val, aa_val, gene_sym)
+       ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+      params = list(p_id, l_tag, ft_val, st, en, str_val, nt_val, aa_val, gene_sym)
     )
 
     new_fid <<- as.integer(DBI::dbGetQuery(con, "SELECT last_insert_rowid() AS id")$id[1])
 
     DBI::dbExecute(
       con,
-      "INSERT INTO annotations (feature_id, tool_source, product, is_primary, notes)
-       VALUES (?, 'curated', ?, 1, 'Custom gene added by user')",
-      params = list(new_fid, prod_val)
+      "INSERT INTO annotations (feature_id, tool_source, product, phrog_category, is_primary, notes)
+       VALUES (?, 'curated', ?, ?, 1, 'Custom gene added by user')",
+      params = list(new_fid, prod_val, phrog_cat)
     )
 
     record_annotation_history(
@@ -1300,12 +1389,15 @@ insert_custom_gene <- function(pool,
       action_type = "custom_gene",
       tool_source = "curated",
       product = prod_val,
+      phrog_category = phrog_cat,
       start_pos = st,
       end_pos = en,
       strand = str_val,
       notes = "Custom gene added by user"
     )
-    populate_feature_alternative_starts(con, new_fid, genome_seq = gseq)
+    if (identical(ft_val, "CDS")) {
+      populate_feature_alternative_starts(con, new_fid, genome_seq = gseq)
+    }
   })
 
   invisible(new_fid)

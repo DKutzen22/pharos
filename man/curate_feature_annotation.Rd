@@ -11,7 +11,8 @@ curate_feature_annotation(
   chosen_accession = NULL,
   evalue = NULL,
   bitscore = NULL,
-  notes = "User-curated via NCBI BLAST"
+  notes = "User-curated via NCBI BLAST",
+  phrog_category = NULL
 )
 }
 \arguments{
@@ -28,6 +29,9 @@ curate_feature_annotation(
 \item{bitscore}{Alignment bit score (numeric or NULL).}
 
 \item{notes}{Custom curator notes (defaults to 'User-curated via NCBI BLAST').}
+
+\item{phrog_category}{Optional explicit PHROG functional category; when NULL,
+inferred from \code{chosen_product}.}
 }
 \value{
 Invisible TRUE on success.

@@ -14,7 +14,8 @@ insert_custom_gene(
   product = "hypothetical protein",
   nt_seq = NULL,
   aa_seq = NULL,
-  gene_symbol = NULL
+  gene_symbol = NULL,
+  feature_type = "CDS"
 )
 }
 \arguments{
@@ -37,6 +38,9 @@ insert_custom_gene(
 \item{aa_seq}{Optional amino acid sequence (auto-translated from \code{nt_seq} if omitted).}
 
 \item{gene_symbol}{Optional short gene symbol.}
+
+\item{feature_type}{Feature type (\code{"CDS"}, \code{"tRNA"}, \code{"tmRNA"},
+\code{"CRISPR"}, or \code{"repeat_region"}; default \code{"CDS"}).}
 }
 \value{
 Invisibly returns the newly created \code{feature_id}.
