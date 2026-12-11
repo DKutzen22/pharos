@@ -1815,8 +1815,10 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
                     if (!is.null(phrog_cat) && nzchar(phrog_cat) && phrog_cat != "unknown function") {
                       cat_cls <- get_phrog_badge_class(phrog_cat)
                       shiny::tags$span(class = paste("badge badge-phrog", cat_cls), phrog_cat)
+                    } else if (!is.null(phrog_id) && nzchar(phrog_id)) {
+                      shiny::tags$span(class = "badge badge-soft-neutral", "unknown function")
                     } else {
-                      shiny::tags$span(class = "badge badge-soft-neutral", "Unknown")
+                      shiny::tags$span(class = "badge badge-soft-neutral", "Unassigned")
                     }
                   )
                 ),
