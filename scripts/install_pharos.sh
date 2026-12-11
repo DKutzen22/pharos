@@ -203,12 +203,17 @@ exit 0
 EOF
     chmod +x "${APP_DIR}/Contents/Resources/launch_pharos.sh"
 
-    ICNS_SRC="$("${RSCRIPT_BIN}" -e 'cat(system.file("app/www/pharos.icns", package = "pharos"))' 2>/dev/null || true)"
+    ICNS_SRC="$("${RSCRIPT_BIN}" --vanilla --slave -e 'cat(system.file("app/www/pharos.icns", package = "pharos"))' 2>/dev/null || true)"
+    PLIST="${APP_DIR}/Contents/Info.plist"
     if [ -n "${ICNS_SRC}" ] && [ -f "${ICNS_SRC}" ]; then
-      cp "${ICNS_SRC}" "${APP_DIR}/Contents/Resources/applet.icns"
+      rm -f "${APP_DIR}/Contents/Resources/applet.icns" "${APP_DIR}/Contents/Resources/Assets.car"
+      cp "${ICNS_SRC}" "${APP_DIR}/Contents/Resources/Pharos.icns"
+      /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "${PLIST}" 2>/dev/null || true
+      /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile Pharos" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string Pharos" "${PLIST}"
+    else
+      echo "[Pharos] Warning: pharos.icns not found; using default applet icon."
     fi
 
-    PLIST="${APP_DIR}/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleName Pharos" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleName string Pharos" "${PLIST}"
     /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Pharos" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Pharos" "${PLIST}"
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier org.kutzen.pharos" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string org.kutzen.pharos" "${PLIST}"
