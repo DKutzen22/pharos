@@ -1,6 +1,6 @@
 Package: pharos
 Title: Interactive Phage Browser, Visualization Hub, and PHANTOM UI
-Version: 1.4.2
+Version: 1.4.3
 Authors@R: c(
     person("Dalton", "Kutzen", , "dalton@kutzen.org", role = c("aut", "cre")),
     person("Lydia", "Borg", role = "aut")
