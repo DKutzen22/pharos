@@ -1214,20 +1214,32 @@ cancel_phantom_job <- function(job_handle) {
 #' @export
 discover_pending_phantom_jobs <- function(phantom_root = NULL) {
   if (is.null(phantom_root) || !nzchar(phantom_root)) {
-    cands <- c(file.path(getwd(), "phantom"), file.path(dirname(getwd()), "phantom"), "/home/dkutzen/projects/phage/phantom")
-    for (c_dir in cands) {
-      if (dir.exists(c_dir) && (file.exists(file.path(c_dir, "workflow", "Snakefile")) || dir.exists(file.path(c_dir, "phantom")))) {
-        phantom_root <- normalizePath(c_dir, mustWork = FALSE)
-        break
+    det <- tryCatch(detect_phantom_installation(backend = "local"), error = function(e) list(installed = FALSE))
+    if (isTRUE(det$installed) && !is.null(det$phantom_root) && nzchar(det$phantom_root)) {
+      phantom_root <- det$phantom_root
+    } else {
+      cands <- c(file.path(getwd(), "phantom"), file.path(dirname(getwd()), "phantom"))
+      for (c_dir in cands) {
+        if (dir.exists(c_dir) && (file.exists(file.path(c_dir, "workflow", "Snakefile")) || dir.exists(file.path(c_dir, "phantom")))) {
+          phantom_root <- normalizePath(c_dir, mustWork = FALSE)
+          break
+        }
       }
     }
   }
-  if (is.null(phantom_root) || !dir.exists(phantom_root)) return(list())
 
-  out_root <- file.path(phantom_root, "Output")
-  if (!dir.exists(out_root)) return(list())
+  search_roots <- c(
+    file.path(Sys.getenv("HOME"), "projects", "phage", "runs"),
+    if (!is.null(phantom_root) && nzchar(phantom_root)) file.path(phantom_root, "Output") else character(0),
+    if (!identical(.Platform$OS.type, "windows")) file.path(Sys.getenv("HOME"), ".local", "share", "pharos", "runs") else character(0),
+    file.path(tools::R_user_dir("pharos", which = "data"), "runs")
+  )
+  search_roots <- unique(normalizePath(search_roots[dir.exists(search_roots)], mustWork = FALSE))
+  if (length(search_roots) == 0) return(list())
 
-  meta_files <- list.files(out_root, pattern = "^pharos_job\\.json$", full.names = TRUE, recursive = TRUE)
+  meta_files <- unique(unlist(lapply(search_roots, function(sr) {
+    list.files(sr, pattern = "^pharos_job\\.json$", full.names = TRUE, recursive = TRUE)
+  })))
   if (length(meta_files) == 0) return(list())
 
   jobs <- lapply(meta_files, function(mf) {

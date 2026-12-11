@@ -1097,20 +1097,52 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
       ))
     }, ignoreInit = TRUE)
 
-    # Re-attach any detached PHANTOM job on session startup
+    # Re-attach any detached PHANTOM job (and recover completed runs) on session startup
     shiny::observeEvent(TRUE, {
       pending <- tryCatch(discover_pending_phantom_jobs(), error = function(e) list())
-      if (length(pending) > 0) {
-        j <- pending[[1]]
-        j$status <- "running" # Let the polling observer check PID/completion and auto-ingest
-        active_job(j)
-        logs <- read_job_log_tail(j, n_lines = 40)
+      if (length(pending) == 0) return()
+
+      recovered_n <- 0L
+      running_job <- NULL
+      for (j in pending) {
+        polled <- tryCatch(poll_phantom_job(j), error = function(e) j)
+        if (identical(polled$status, "completed") && !isTRUE(polled$ingested)) {
+          target_dir <- if (!is.null(polled$output_dir) && dir.exists(polled$output_dir)) polled$output_dir else polled$run_dir
+          ok <- tryCatch({
+            parsed <- ingest_phantom_dir(target_dir)
+            if (length(parsed$phages) > 0 && nrow(parsed$phages) > 0) {
+              db_merge_phantom_phage(pool, parsed, target_phage_id = polled$isolate_id)
+              mark_phantom_job_ingested(polled)
+              TRUE
+            } else {
+              FALSE
+            }
+          }, error = function(e) FALSE)
+          if (isTRUE(ok)) recovered_n <- recovered_n + 1L
+        } else if (identical(polled$status, "running") && is.null(running_job)) {
+          running_job <- polled
+        }
+      }
+
+      if (recovered_n > 0L) {
+        refresh_trigger(refresh_trigger() + 1)
+        shiny::showNotification(
+          sprintf("Recovered and ingested %d completed background PHANTOM run(s)!", recovered_n),
+          type = "message",
+          duration = 6,
+          session = session
+        )
+      }
+
+      if (!is.null(running_job)) {
+        active_job(running_job)
+        logs <- read_job_log_tail(running_job, n_lines = 40)
         if (length(logs) > 0) {
           live_log_text(paste(logs, collapse = "\n"))
         }
         status_msg(list(
           type = "info",
-          text = sprintf("Re-attached to PHANTOM job '%s' for isolate '%s'.", j$job_id, j$isolate_id)
+          text = sprintf("Re-attached to PHANTOM job '%s' for isolate '%s'.", running_job$job_id, running_job$isolate_id)
         ))
       }
     }, once = TRUE)
