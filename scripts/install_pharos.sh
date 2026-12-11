@@ -165,6 +165,7 @@ PHAROS_PORT="\${PHAROS_PORT:-${PHAROS_PORT}}"
 LOG_DIR="\${HOME}/Library/Logs"
 LOG_FILE="\${LOG_DIR}/pharos-app.log"
 mkdir -p "\${LOG_DIR}"
+cd "\${HOME}"
 
 # Reuse an already-running Pharos instance on the pinned port
 if curl -sf --max-time 1 "http://127.0.0.1:\${PHAROS_PORT}" 2>/dev/null | grep -q "Pharos"; then

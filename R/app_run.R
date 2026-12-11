@@ -58,6 +58,15 @@ run_pharos_app <- function(db_path = NULL,
     return(invisible(NULL))
   }
 
+  # Ensure a writable working directory for packages like shiny.gosling that create ".gosling" in cwd
+  old_wd <- getwd()
+  if (is.null(old_wd) || identical(old_wd, "/") || file.access(old_wd, 2) != 0) {
+    run_wd <- tools::R_user_dir("pharos", which = "cache")
+    if (!dir.exists(run_wd)) dir.create(run_wd, recursive = TRUE)
+    setwd(run_wd)
+    on.exit(tryCatch(setwd(old_wd), error = function(e) NULL), add = TRUE)
+  }
+
   old_auto_opt <- shiny::getShinyOption("pharos_auto_shutdown")
   shiny::shinyOptions(pharos_auto_shutdown = auto_shutdown)
   on.exit(shiny::shinyOptions(pharos_auto_shutdown = old_auto_opt), add = TRUE)
