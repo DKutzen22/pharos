@@ -1690,11 +1690,28 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
           list()
         }
         has_metrics <- is.list(metrics_list) && length(metrics_list) > 0
-        has_notes <- !is.null(notes_str) && nzchar(trimws(notes_str))
+        is_redundant_auto_note <- has_metrics && !is.null(notes_str) &&
+          grepl("^\\[(Pharokka|Phold|Phynteny)\\]\\s+", trimws(notes_str))
+        has_notes <- !is.null(notes_str) && nzchar(trimws(notes_str)) && !is_redundant_auto_note
 
         if (is.na(bit_val) && is.na(eval_val) && is.na(conf_val) && !has_metrics && !has_notes) {
           return(NULL)
         }
+
+        metric_label_map <- c(
+          method = "Method",
+          pident = "Identity",
+          fident = "Identity",
+          qcov = "Query Cov",
+          tcov = "Target Cov",
+          top_hit = "Top Hit",
+          tophit_protein = "Structure Hit",
+          annotation_source = "Source",
+          alntmscore = "TM-score",
+          lddt = "lDDT",
+          prostt5_confidence = "ProstT5 Conf.",
+          phynteny_score = "Phynteny Score"
+        )
 
         shiny::div(
           class = "mt-2 pt-2 border-top",
@@ -1720,9 +1737,10 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
             shiny::div(
               class = "d-flex flex-wrap gap-1 mb-2",
               lapply(names(metrics_list), function(k) {
+                lbl <- if (k %in% names(metric_label_map)) metric_label_map[[k]] else k
                 shiny::tags$span(
                   class = "badge badge-soft-neutral font-monospace fs-8",
-                  sprintf("%s: %s", k, as.character(metrics_list[[k]]))
+                  sprintf("%s: %s", lbl, as.character(metrics_list[[k]]))
                 )
               })
             )

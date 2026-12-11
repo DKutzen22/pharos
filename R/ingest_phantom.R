@@ -585,7 +585,7 @@ ingest_phantom_dir <- function(run_dir) {
           phrog_category = categories,
           evalue = pk_eval,
           bitscore = pk_bit,
-          confidence_score = 1.0,
+          confidence_score = NA_real_,
           is_primary = 1L,
           notes = pk_packed$notes,
           metrics_json = pk_packed$metrics_json,
