@@ -1,12 +1,12 @@
 testthat::test_that("insert_custom_gene enforces genome bounds and supports non-CDS types and pasted FASTA", {
   tmp_db <- tempfile(fileext = ".sqlite")
   on.exit(unlink(tmp_db), add = TRUE)
-  pool <- init_pharos_db(tmp_db)
+  pool <- get_db_pool(db_path = tmp_db)
   on.exit(pool::poolClose(pool), add = TRUE)
 
   DBI::dbExecute(
     pool,
-    "INSERT INTO phages (phage_id, accession, genome_length, source_type) VALUES ('P1', 'P1', 1000, 'genbank')"
+    "INSERT INTO phages (phage_id, accession, length_bp, gc_content, source_type) VALUES ('P1', 'P1', 1000, 0.5, 'genbank')"
   )
 
   # Bounds check
@@ -33,14 +33,14 @@ testthat::test_that("insert_custom_gene enforces genome bounds and supports non-
 testthat::test_that("insert_custom_gene allows origin-spanning coordinates on circular genomes", {
   tmp_db <- tempfile(fileext = ".sqlite")
   on.exit(unlink(tmp_db), add = TRUE)
-  pool <- init_pharos_db(tmp_db)
+  pool <- get_db_pool(db_path = tmp_db)
   on.exit(pool::poolClose(pool), add = TRUE)
 
   gseq <- paste0(paste(rep("C", 94), collapse = ""), "ATGAAA", "TTTTAA")
   DBI::dbExecute(
     pool,
-    "INSERT INTO phages (phage_id, accession, genome_length, topology, genome_seq, source_type)
-     VALUES ('P_CIRC', 'P_CIRC', ?, 'circular', ?, 'genbank')",
+    "INSERT INTO phages (phage_id, accession, length_bp, gc_content, topology, genome_seq, source_type)
+     VALUES ('P_CIRC', 'P_CIRC', ?, 0.5, 'circular', ?, 'genbank')",
     params = list(nchar(gseq), gseq)
   )
 

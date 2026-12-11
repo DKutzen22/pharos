@@ -1172,10 +1172,10 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
       }
 
       phage_meta <- tryCatch(
-        DBI::dbGetQuery(pool, "SELECT genome_length, topology FROM phages WHERE phage_id = ? LIMIT 1", params = list(pid)),
+        DBI::dbGetQuery(pool, "SELECT length_bp, topology FROM phages WHERE phage_id = ? LIMIT 1", params = list(pid)),
         error = function(e) data.frame()
       )
-      g_len <- if (nrow(phage_meta) > 0) suppressWarnings(as.integer(phage_meta$genome_length[1])) else NA_integer_
+      g_len <- if (nrow(phage_meta) > 0) suppressWarnings(as.integer(phage_meta$length_bp[1])) else NA_integer_
       is_circular <- nrow(phage_meta) > 0 && !is.na(phage_meta$topology[1]) &&
         identical(tolower(trimws(phage_meta$topology[1])), "circular")
       if (!is.na(g_len) && g_len > 0L) {
@@ -2448,7 +2448,7 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         !is.null(info) && info$flag_count > 0L
       }, logical(1)))
       if (length(flagged_idx) == 0L) {
-        shiny::showNotification("All features are clear — zero remaining flags!", type = "message", session = session)
+        shiny::showNotification("All features are clear -- zero remaining flags!", type = "message", session = session)
         return()
       }
       cur_loc <- current_selected_locus()

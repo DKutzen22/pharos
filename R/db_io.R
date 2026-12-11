@@ -1334,14 +1334,14 @@ insert_custom_gene <- function(pool,
   pool::poolWithTransaction(pool, function(con) {
     phage_row <- DBI::dbGetQuery(
       con,
-      "SELECT genome_length, topology FROM phages WHERE phage_id = ? LIMIT 1",
+      "SELECT length_bp, topology FROM phages WHERE phage_id = ? LIMIT 1",
       params = list(p_id)
     )
     if (nrow(phage_row) == 0) {
       stop("No phage found with phage_id: ", p_id)
     }
 
-    g_len <- suppressWarnings(as.integer(phage_row$genome_length[1]))
+    g_len <- suppressWarnings(as.integer(phage_row$length_bp[1]))
     if (!is.null(gseq) && length(gseq) == 1 && !is.na(gseq) && nzchar(gseq)) {
       g_len <- if (is.na(g_len) || g_len <= 0L) nchar(gseq) else min(g_len, nchar(gseq))
     }

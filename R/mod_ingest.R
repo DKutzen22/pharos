@@ -1085,7 +1085,7 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
           shiny::tags$small(
             class = "text-muted",
             shiny::icon("info-circle"),
-            " Safe to close this browser tab — PHANTOM runs detached in the background."
+            " Safe to close this browser tab -- PHANTOM runs detached in the background."
           )
         ))
       }

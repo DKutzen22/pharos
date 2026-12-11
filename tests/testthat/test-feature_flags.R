@@ -19,12 +19,12 @@ testthat::test_that("evaluate_feature_seq_qc detects non-canonical start, intern
 testthat::test_that("compute_phage_feature_flags detects and dismisses hypothetical and seq_qc flags", {
   tmp_db <- tempfile(fileext = ".sqlite")
   on.exit(unlink(tmp_db), add = TRUE)
-  pool <- init_pharos_db(tmp_db)
+  pool <- get_db_pool(db_path = tmp_db)
   on.exit(pool::poolClose(pool), add = TRUE)
 
   DBI::dbExecute(
     pool,
-    "INSERT INTO phages (phage_id, accession, genome_length, source_type) VALUES ('P1', 'P1', 5000, 'phantom')"
+    "INSERT INTO phages (phage_id, accession, length_bp, gc_content, source_type) VALUES ('P1', 'P1', 5000, 0.5, 'phantom')"
   )
   DBI::dbExecute(
     pool,
