@@ -806,9 +806,10 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
       cur_acc <- if (!is.na(p_info$accession[1])) p_info$accession[1] else ""
       cur_top <- if (!is.na(p_info$topology[1]) && p_info$topology[1] %in% c("linear", "circular", "unknown")) p_info$topology[1] else "unknown"
       cur_host <- if ("host" %in% colnames(p_info) && !is.na(p_info$host[1])) p_info$host[1] else ""
+      cur_org <- if ("organism" %in% colnames(p_info) && !is.na(p_info$organism[1])) p_info$organism[1] else ""
 
       shiny::showModal(shiny::modalDialog(
-        title = paste(if (is_ncbi) "Edit Host:" else "Edit Phage Metadata:", pid),
+        title = paste(if (is_ncbi) "Edit Host & Organism:" else "Edit Phage Metadata:", pid),
         if (!is_ncbi) {
           shiny::tagList(
             shiny::textInput(session$ns("edit_meta_phage_id"), "Phage ID", value = p_info$phage_id[1]),
@@ -823,6 +824,7 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         } else {
           shiny::p(class = "text-muted fs-7", "Phage ID, Accession, and Topology are locked for NCBI-imported records.")
         },
+        shiny::textInput(session$ns("edit_meta_organism"), "Organism", value = cur_org, placeholder = "e.g. Escherichia phage T4"),
         shiny::textInput(session$ns("edit_meta_host"), "Host", value = cur_host, placeholder = "e.g. Escherichia coli"),
         footer = shiny::tagList(
           shiny::modalButton("Cancel"),
@@ -848,7 +850,8 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
           new_phage_id = if (!is.null(input$edit_meta_phage_id)) new_pid else NULL,
           new_accession = input$edit_meta_accession,
           new_topology = input$edit_meta_topology,
-          new_host = input$edit_meta_host
+          new_host = input$edit_meta_host,
+          new_organism = input$edit_meta_organism
         )
         TRUE
       }, error = function(e) {

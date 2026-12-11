@@ -10,7 +10,8 @@ update_phage_metadata(
   new_phage_id = NULL,
   new_accession = NULL,
   new_topology = NULL,
-  new_host = NULL
+  new_host = NULL,
+  new_organism = NULL
 )
 }
 \arguments{
@@ -25,6 +26,8 @@ update_phage_metadata(
 \item{new_topology}{Optional new topology (\code{'linear'}, \code{'circular'}, or \code{'unknown'}).}
 
 \item{new_host}{Optional new host string.}
+
+\item{new_organism}{Optional new organism name string.}
 }
 \value{
 Invisibly returns \code{TRUE} on success.

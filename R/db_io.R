@@ -1043,7 +1043,8 @@ update_phage_metadata <- function(pool,
                                   new_phage_id = NULL,
                                   new_accession = NULL,
                                   new_topology = NULL,
-                                  new_host = NULL) {
+                                  new_host = NULL,
+                                  new_organism = NULL) {
   stopifnot(!is.null(pool), !is.null(old_phage_id), nzchar(trimws(old_phage_id)))
   old_pid <- trimws(as.character(old_phage_id[1]))
 
@@ -1097,15 +1098,28 @@ update_phage_metadata <- function(pool,
       existing_host
     }
 
+    existing_org <- if ("organism" %in% colnames(phage_row)) phage_row$organism[1] else "Bacteriophage"
+    final_org <- if (!is.null(new_organism)) {
+      if (length(new_organism) == 0 || is.na(new_organism[1]) || !nzchar(trimws(new_organism[1]))) {
+        existing_org
+      } else {
+        trimws(as.character(new_organism[1]))
+      }
+    } else {
+      existing_org
+    }
+
     if (is_ncbi) {
-      # Allow editing host on NCBI phages, but disallow mutating phage_id/accession/topology
+      # Allow editing host and organism on NCBI phages, but disallow mutating phage_id/accession/topology
       acc_changed <- !identical(final_acc, phage_row$accession[1])
       topo_changed <- !identical(final_topo, phage_row$topology[1])
       if (new_pid != old_pid || acc_changed || topo_changed) {
         stop("Cannot edit phage_id, accession, or topology for NCBI-sourced phage (source_type = '", src_type, "').")
       }
       if ("host" %in% DBI::dbListFields(con, "phages")) {
-        DBI::dbExecute(con, "UPDATE phages SET host = ? WHERE phage_id = ?", params = list(final_host, old_pid))
+        DBI::dbExecute(con, "UPDATE phages SET host = ?, organism = ? WHERE phage_id = ?", params = list(final_host, final_org, old_pid))
+      } else {
+        DBI::dbExecute(con, "UPDATE phages SET organism = ? WHERE phage_id = ?", params = list(final_org, old_pid))
       }
       return(invisible(TRUE))
     }
@@ -1124,6 +1138,7 @@ update_phage_metadata <- function(pool,
       new_row$phage_id[1] <- new_pid
       new_row$accession[1] <- final_acc
       new_row$topology[1] <- final_topo
+      if ("organism" %in% colnames(new_row)) new_row$organism[1] <- final_org
       if ("host" %in% colnames(new_row)) new_row$host[1] <- final_host
       DBI::dbAppendTable(con, "phages", new_row)
 
@@ -1151,14 +1166,14 @@ update_phage_metadata <- function(pool,
       if ("host" %in% DBI::dbListFields(con, "phages")) {
         DBI::dbExecute(
           con,
-          "UPDATE phages SET accession = ?, topology = ?, host = ? WHERE phage_id = ?",
-          params = list(final_acc, final_topo, final_host, old_pid)
+          "UPDATE phages SET accession = ?, topology = ?, host = ?, organism = ? WHERE phage_id = ?",
+          params = list(final_acc, final_topo, final_host, final_org, old_pid)
         )
       } else {
         DBI::dbExecute(
           con,
-          "UPDATE phages SET accession = ?, topology = ? WHERE phage_id = ?",
-          params = list(final_acc, final_topo, old_pid)
+          "UPDATE phages SET accession = ?, topology = ?, organism = ? WHERE phage_id = ?",
+          params = list(final_acc, final_topo, final_org, old_pid)
         )
       }
     }
