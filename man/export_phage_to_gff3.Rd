@@ -4,7 +4,7 @@
 \alias{export_phage_to_gff3}
 \title{Export Phage Record to GFF3 (.gff) Format}
 \usage{
-export_phage_to_gff3(pool, phage_id, output_file)
+export_phage_to_gff3(pool, phage_id, output_file, consensus_df = NULL)
 }
 \arguments{
 \item{pool}{Database pool or DBI connection.}
@@ -12,6 +12,8 @@ export_phage_to_gff3(pool, phage_id, output_file)
 \item{phage_id}{Identifier of the phage isolate to export.}
 
 \item{output_file}{Output filepath.}
+
+\item{consensus_df}{Optional resolved consensus data.frame from \code{\link{resolve_cds_consensus}}.}
 }
 \value{
 Output file path invisibly.

@@ -354,6 +354,7 @@ ingest_phantom_dir <- function(run_dir) {
   all_safety <- list()
   all_gc <- list()
   all_gene_predictions <- list()
+  all_cds_evidence <- list()
 
   for (iso_dir in isolate_dirs) {
     iso_name <- basename(iso_dir)
@@ -865,6 +866,22 @@ ingest_phantom_dir <- function(run_dir) {
         }
       }
     }
+
+    # 8. Build joined per-CDS evidence table (Pharokka + Phold + Phynteny)
+    ev_iso <- .build_cds_evidence_for_isolate(
+      genome_id = iso_name,
+      clean_p = if (exists("clean_p") && is.data.frame(clean_p)) clean_p else NULL,
+      raw_p = if (exists("raw_p") && is.data.frame(raw_p)) raw_p else NULL,
+      clean_ph = if (exists("clean_ph") && is.data.frame(clean_ph)) clean_ph else NULL,
+      clean_py = if (exists("clean_py") && is.data.frame(clean_py)) clean_py else NULL
+    )
+    if (!is.null(ev_iso) && nrow(ev_iso) > 0) {
+      all_cds_evidence[[length(all_cds_evidence) + 1]] <- ev_iso
+    }
+    if (exists("clean_p")) rm(clean_p)
+    if (exists("raw_p")) rm(raw_p)
+    if (exists("clean_ph")) rm(clean_ph)
+    if (exists("clean_py")) rm(clean_py)
   }
 
   phages_res <- if (length(all_phages) > 0) do.call(rbind, all_phages) else data.frame()
@@ -876,6 +893,7 @@ ingest_phantom_dir <- function(run_dir) {
   safety_res <- if (length(all_safety) > 0) do.call(rbind, all_safety) else data.frame()
   gc_res <- if (length(all_gc) > 0) do.call(rbind, all_gc) else data.frame()
   predictions_res <- if (length(all_gene_predictions) > 0) do.call(rbind, all_gene_predictions) else data.frame()
+  evidence_res <- if (length(all_cds_evidence) > 0) do.call(rbind, all_cds_evidence) else data.frame()
 
   list(
     phantom_run = run_df,
@@ -884,8 +902,102 @@ ingest_phantom_dir <- function(run_dir) {
     annotations = annotations_res,
     safety_flags = safety_res,
     gc_tracks = gc_res,
-    gene_predictions = predictions_res
+    gene_predictions = predictions_res,
+    cds_evidence = evidence_res
   )
+}
+
+.build_cds_evidence_for_isolate <- function(genome_id,
+                                            clean_p = NULL,
+                                            raw_p = NULL,
+                                            clean_ph = NULL,
+                                            clean_py = NULL) {
+  if (is.null(clean_p) || nrow(clean_p) == 0 || !("locus_tag" %in% colnames(clean_p))) {
+    return(data.frame())
+  }
+  n <- nrow(clean_p)
+  lt <- as.character(clean_p$locus_tag)
+  get_col_chr <- function(df, col) {
+    if (!is.null(df) && col %in% colnames(df)) as.character(df[[col]]) else rep(NA_character_, n)
+  }
+  get_col_num <- function(df, col) {
+    if (!is.null(df) && col %in% colnames(df)) suppressWarnings(as.numeric(df[[col]])) else rep(NA_real_, n)
+  }
+  clean_hit <- function(x) {
+    v <- trimws(as.character(x))
+    ifelse(is.na(v) | v %in% c("", "None", "none", "No_PHROG", "NA", "-"), NA_character_, v)
+  }
+
+  pk_card <- if (!is.null(raw_p) && "CARD_hit" %in% colnames(raw_p)) clean_hit(raw_p$CARD_hit) else rep(NA_character_, n)
+  pk_vfdb <- if (!is.null(raw_p) && "vfdb_hit" %in% colnames(raw_p)) clean_hit(raw_p$vfdb_hit) else rep(NA_character_, n)
+  pk_def <- if (!is.null(raw_p) && "defensefinder_hit" %in% colnames(raw_p)) clean_hit(raw_p$defensefinder_hit) else rep(NA_character_, n)
+  pk_acr <- if (!is.null(raw_p) && "acr_hit" %in% colnames(raw_p)) clean_hit(raw_p$acr_hit) else rep(NA_character_, n)
+  contig_col <- if (!is.null(raw_p) && "contig" %in% colnames(raw_p)) as.character(raw_p$contig) else rep(genome_id, n)
+
+  ev <- data.frame(
+    genome_id = rep(as.character(genome_id), n),
+    locus_tag = lt,
+    contig = contig_col,
+    start = as.integer(clean_p$start_pos),
+    end = as.integer(clean_p$end_pos),
+    strand = as.integer(clean_p$strand),
+    pk_annot = get_col_chr(clean_p, "product"),
+    pk_category = get_col_chr(clean_p, "phrog_category"),
+    pk_phrog = if ("phrog_id" %in% colnames(clean_p)) .normalize_phrog_id(clean_p$phrog_id) else rep(NA_character_, n),
+    pk_evalue = get_col_num(clean_p, "evalue"),
+    pk_pident = get_col_num(clean_p, "pident"),
+    pk_qcov = get_col_num(clean_p, "qcov"),
+    pk_card = pk_card,
+    pk_vfdb = pk_vfdb,
+    pk_defensefinder = pk_def,
+    pk_acr = pk_acr,
+    ph_product = rep(NA_character_, n),
+    ph_function = rep(NA_character_, n),
+    ph_phrog = rep(NA_character_, n),
+    ph_annotation_confidence = rep(NA_character_, n),
+    ph_prostt5_conf = rep(NA_real_, n),
+    ph_evalue = rep(NA_real_, n),
+    ph_qcov = rep(NA_real_, n),
+    ph_tcov = rep(NA_real_, n),
+    py_function = rep(NA_character_, n),
+    py_confidence = rep(NA_real_, n),
+    py_score = rep(NA_real_, n),
+    stringsAsFactors = FALSE
+  )
+
+  if (!is.null(clean_ph) && nrow(clean_ph) > 0 && "locus_tag" %in% colnames(clean_ph)) {
+    idx <- match(lt, as.character(clean_ph$locus_tag))
+    hit <- !is.na(idx)
+    if (any(hit)) {
+      if ("product" %in% colnames(clean_ph)) ev$ph_product[hit] <- as.character(clean_ph$product[idx[hit]])
+      if ("phrog_category" %in% colnames(clean_ph)) ev$ph_function[hit] <- as.character(clean_ph$phrog_category[idx[hit]])
+      if ("phrog_id" %in% colnames(clean_ph)) ev$ph_phrog[hit] <- .normalize_phrog_id(clean_ph$phrog_id[idx[hit]])
+      if ("annotation_confidence" %in% colnames(clean_ph)) ev$ph_annotation_confidence[hit] <- tolower(trimws(as.character(clean_ph$annotation_confidence[idx[hit]])))
+      if ("prostt5_confidence" %in% colnames(clean_ph)) ev$ph_prostt5_conf[hit] <- suppressWarnings(as.numeric(clean_ph$prostt5_confidence[idx[hit]]))
+      if ("evalue" %in% colnames(clean_ph)) ev$ph_evalue[hit] <- suppressWarnings(as.numeric(clean_ph$evalue[idx[hit]]))
+      if ("qcov" %in% colnames(clean_ph)) ev$ph_qcov[hit] <- suppressWarnings(as.numeric(clean_ph$qcov[idx[hit]]))
+      if ("tcov" %in% colnames(clean_ph)) ev$ph_tcov[hit] <- suppressWarnings(as.numeric(clean_ph$tcov[idx[hit]]))
+    }
+  }
+
+  if (!is.null(clean_py) && nrow(clean_py) > 0 && "locus_tag" %in% colnames(clean_py)) {
+    idx <- match(lt, as.character(clean_py$locus_tag))
+    hit <- !is.na(idx)
+    if (any(hit)) {
+      py_cat <- if ("phynteny_category" %in% colnames(clean_py)) {
+        as.character(clean_py$phynteny_category[idx[hit]])
+      } else if ("phrog_category" %in% colnames(clean_py)) {
+        as.character(clean_py$phrog_category[idx[hit]])
+      } else {
+        rep(NA_character_, sum(hit))
+      }
+      ev$py_function[hit] <- py_cat
+      if ("confidence_score" %in% colnames(clean_py)) ev$py_confidence[hit] <- suppressWarnings(as.numeric(clean_py$confidence_score[idx[hit]]))
+      if ("phynteny_score" %in% colnames(clean_py)) ev$py_score[hit] <- suppressWarnings(as.numeric(clean_py$phynteny_score[idx[hit]]))
+    }
+  }
+
+  ev
 }
 
 #' Assign Primary Annotation Flag Across Multi-Tool PHANTOM Calls

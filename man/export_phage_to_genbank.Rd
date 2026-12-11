@@ -4,7 +4,7 @@
 \alias{export_phage_to_genbank}
 \title{Export Phage Record to Hierarchical GenBank (.gbk) Format}
 \usage{
-export_phage_to_genbank(pool, phage_id, output_file = NULL)
+export_phage_to_genbank(pool, phage_id, output_file = NULL, consensus_df = NULL)
 }
 \arguments{
 \item{pool}{Database pool or DBI connection.}
@@ -12,6 +12,8 @@ export_phage_to_genbank(pool, phage_id, output_file = NULL)
 \item{phage_id}{Identifier of the phage isolate to export.}
 
 \item{output_file}{Optional output filepath. If NULL, returns the GenBank flatfile as a character string.}
+
+\item{consensus_df}{Optional resolved consensus data.frame from \code{\link{resolve_cds_consensus}}.}
 }
 \value{
 If output_file is provided, invisibly returns output_file; otherwise returns GenBank string.

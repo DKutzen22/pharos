@@ -59,11 +59,23 @@ plot_linear_genome <- function(features_df,
   }
 
   df$forward <- df$strand == 1
+  cat_col <- if ("consensus_category" %in% colnames(df)) df$consensus_category else df$phrog_category
   df$fill_var <- switch(color_by,
-    "phrog_category" = ifelse(is.na(df$phrog_category), "unknown function", df$phrog_category),
+    "phrog_category" = ifelse(is.na(cat_col) | !nzchar(cat_col), "unknown function", cat_col),
     "strand" = ifelse(df$strand == 1, "+", "-"),
     "feature_type" = df$feature_type
   )
+
+  has_cons <- "consensus_status" %in% colnames(df)
+  if (has_cons) {
+    st_vec <- ifelse(is.na(df$consensus_status), "", df$consensus_status)
+    df$cons_alpha <- ifelse(st_vec %in% c("LOW_FOLD_SYNTENY", "RESCUED_SYNTENY"), 0.65,
+                     ifelse(st_vec == "DARK_MATTER", 0.45, 1.0))
+    df$cons_ltype <- ifelse(st_vec %in% c("LOW_FOLD_SYNTENY", "RESCUED_SYNTENY"), "dashed", "solid")
+    df$cons_border <- ifelse(st_vec == "SAFETY_OVERRIDE", "#dc2626",
+                      ifelse(st_vec == "CONFLICT", "#d97706", "#334155"))
+    df$cons_lwd <- ifelse(st_vec %in% c("SAFETY_OVERRIDE", "CONFLICT"), 0.8, 0.35)
+  }
 
   p <- ggplot2::ggplot(df, ggplot2::aes(
     xmin = .data$start_pos,
@@ -72,13 +84,26 @@ plot_linear_genome <- function(features_df,
     fill = .data$fill_var,
     forward = .data$forward
   )) +
-    gggenes::geom_gene_arrow(
-      arrowhead_height = grid::unit(5.5, "mm"),
-      arrowhead_width = grid::unit(3.5, "mm"),
-      arrow_body_height = grid::unit(4, "mm"),
-      color = "#334155",
-      linewidth = 0.35
-    ) +
+    (if (has_cons) {
+      gggenes::geom_gene_arrow(
+        ggplot2::aes(alpha = .data$cons_alpha, linetype = .data$cons_ltype),
+        arrowhead_height = grid::unit(5.5, "mm"),
+        arrowhead_width = grid::unit(3.5, "mm"),
+        arrow_body_height = grid::unit(4, "mm"),
+        color = df$cons_border,
+        linewidth = df$cons_lwd
+      )
+    } else {
+      gggenes::geom_gene_arrow(
+        arrowhead_height = grid::unit(5.5, "mm"),
+        arrowhead_width = grid::unit(3.5, "mm"),
+        arrow_body_height = grid::unit(4, "mm"),
+        color = "#334155",
+        linewidth = 0.35
+      )
+    }) +
+    (if (has_cons) ggplot2::scale_alpha_identity() else ggplot2::geom_blank()) +
+    (if (has_cons) ggplot2::scale_linetype_identity() else ggplot2::geom_blank()) +
     gggenes::theme_genes() +
     ggplot2::labs(
       x = "Genomic Coordinate (bp)",

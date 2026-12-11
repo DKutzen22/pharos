@@ -227,6 +227,8 @@ mod_browser_ui <- function(id) {
           )
         ),
 
+        mod_consensus_controls_ui(ns("consensus_ctrl")),
+
         # Full-Width Features & Annotations Table
         bslib::card(
           class = "mb-4 border shadow-none",
@@ -867,6 +869,41 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
       }
     })
 
+    # Dynamic Multi-Tool Consensus Reactives
+    raw_cds_evidence <- shiny::reactive({
+      p_id <- selected_phage_id()
+      if (is.null(p_id) || !nzchar(p_id)) return(data.frame())
+      tryCatch(query_cds_evidence(pool, p_id), error = function(e) data.frame())
+    })
+    raw_cds_curations <- shiny::reactive({
+      curation_trigger()
+      p_id <- selected_phage_id()
+      if (is.null(p_id) || !nzchar(p_id)) return(data.frame())
+      tryCatch(query_cds_curations(pool, p_id), error = function(e) data.frame())
+    })
+    consensus_config_proxy <- shiny::reactiveVal(default_consensus_config())
+    resolved_consensus <- shiny::reactive({
+      resolve_cds_consensus(raw_cds_evidence(), raw_cds_curations(), consensus_config_proxy())
+    })
+    consensus_ctrl <- mod_consensus_controls_server("consensus_ctrl", consensus_df = resolved_consensus)
+    shiny::observe({
+      consensus_config_proxy(consensus_ctrl$config())
+    })
+
+    selected_consensus_row <- shiny::reactive({
+      loc <- current_selected_locus()
+      cons <- resolved_consensus()
+      if (is.null(loc) || !nzchar(loc) || !is.data.frame(cons) || nrow(cons) == 0) return(data.frame())
+      cons[cons$locus_tag == loc, , drop = FALSE]
+    })
+    mod_cds_inspector_server(
+      "cds_inspector",
+      pool = pool,
+      genome_id = selected_phage_id,
+      selected_row = selected_consensus_row,
+      on_curation_change = function() curation_trigger(curation_trigger() + 1)
+    )
+
     # 6. Features Query & Table for Dedicated Drill-Down Page
     raw_features_data <- shiny::reactive({
       curation_trigger()
@@ -915,6 +952,30 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
           )
         }, logical(1))
         df <- df[keep_triage, , drop = FALSE]
+      }
+
+      cons_df <- resolved_consensus()
+      if (is.data.frame(cons_df) && nrow(cons_df) > 0 && nrow(df) > 0) {
+        c_idx <- match(df$locus_tag, cons_df$locus_tag)
+        hit <- !is.na(c_idx)
+        if (any(hit)) {
+          df$product[hit] <- cons_df$consensus_product[c_idx[hit]]
+          df$phrog_category[hit] <- cons_df$consensus_category[c_idx[hit]]
+        }
+        chip_val <- consensus_ctrl$status_filter()
+        if (!identical(chip_val, "all")) {
+          st_vec <- ifelse(hit, cons_df$consensus_status[c_idx], "")
+          keep_chip <- switch(
+            chip_val,
+            "concordant" = st_vec == "CONCORDANT",
+            "rescued" = st_vec %in% c("RESCUED_STRUCTURE", "LOW_FOLD_SYNTENY", "RESCUED_SYNTENY"),
+            "conflicts" = st_vec == "CONFLICT",
+            "safety" = st_vec == "SAFETY_OVERRIDE",
+            "dark_matter" = st_vec == "DARK_MATTER",
+            rep(TRUE, nrow(df))
+          )
+          df <- df[keep_chip, , drop = FALSE]
+        }
       }
 
       df
@@ -2311,6 +2372,12 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         NULL
       }
 
+      tab_cds_evidence <- bslib::nav_panel(
+        title = shiny::div(class = "d-flex align-items-center gap-1", shiny::icon("sliders-h"), "Dynamic Consensus"),
+        value = "tab_cds_evidence",
+        shiny::div(class = "p-3", mod_cds_inspector_ui(session$ns("cds_inspector")))
+      )
+
       # 9. Annotation History Tab
       hist_df <- tryCatch(
         query_annotation_history(pool, f$feature_id),
@@ -2392,6 +2459,7 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
 
       nav_panels <- Filter(Negate(is.null), list(
         tab_multi_tool,
+        tab_cds_evidence,
         tab_flags,
         tab_3d_structure,
         tab_alt_starts,

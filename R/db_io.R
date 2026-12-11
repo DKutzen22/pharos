@@ -12,6 +12,7 @@
 #' @param gc_tracks_df Optional data.frame containing precomputed sliding-window GC statistics.
 #' @param phantom_run_df Optional data.frame containing PHANTOM execution metadata.
 #' @param gene_predictions_df Optional data.frame of ab-initio gene predictions.
+#' @param cds_evidence_df Optional data.frame of raw multi-tool CDS evidence.
 #' @return Invisibly returns \code{TRUE} upon successful transaction commit.
 #'
 #' @importFrom DBI dbGetQuery dbAppendTable dbExecute
@@ -25,7 +26,8 @@ db_insert_phage_transaction <- function(pool,
                                         safety_flags_df = NULL,
                                         gc_tracks_df = NULL,
                                         phantom_run_df = NULL,
-                                        gene_predictions_df = NULL) {
+                                        gene_predictions_df = NULL,
+                                        cds_evidence_df = NULL) {
   stopifnot(!is.null(phage_df), nrow(phage_df) > 0)
 
   pool::poolWithTransaction(pool, function(con) {
@@ -82,6 +84,15 @@ db_insert_phage_transaction <- function(pool,
         gene_predictions_df$phage_id <- phage_df$phage_id[1]
       }
       DBI::dbAppendTable(con, "gene_predictions", gene_predictions_df)
+    }
+
+    if (!is.null(cds_evidence_df) && nrow(cds_evidence_df) > 0 && "cds_evidence" %in% DBI::dbListTables(con)) {
+      ev_df <- cds_evidence_df
+      ev_df$genome_id <- phage_df$phage_id[1]
+      valid_ev_cols <- DBI::dbListFields(con, "cds_evidence")
+      ev_df <- ev_df[, intersect(valid_ev_cols, colnames(ev_df)), drop = FALSE]
+      DBI::dbExecute(con, "DELETE FROM cds_evidence WHERE genome_id = ?", params = list(phage_df$phage_id[1]))
+      DBI::dbAppendTable(con, "cds_evidence", ev_df)
     }
 
     gseq_val <- if ("genome_seq" %in% colnames(phage_df) && !is.na(phage_df$genome_seq[1]) && nzchar(phage_df$genome_seq[1])) {
@@ -1015,9 +1026,123 @@ db_merge_phantom_phage <- function(pool, parsed_bundle, target_phage_id = NULL) 
       DBI::dbAppendTable(con, "gene_predictions", gp_df)
     }
 
+    if ("cds_evidence" %in% DBI::dbListTables(con)) {
+      DBI::dbExecute(con, "DELETE FROM cds_evidence WHERE genome_id = ?", params = list(p_id))
+      if (!is.null(parsed_bundle$cds_evidence) && nrow(parsed_bundle$cds_evidence) > 0) {
+        ev_df <- parsed_bundle$cds_evidence
+        if ("genome_id" %in% colnames(ev_df)) {
+          ev_df <- ev_df[ev_df$genome_id == orig_pid | ev_df$genome_id == p_id, , drop = FALSE]
+        }
+        ev_df$genome_id <- p_id
+        valid_ev_cols <- DBI::dbListFields(con, "cds_evidence")
+        ev_df <- ev_df[, intersect(valid_ev_cols, colnames(ev_df)), drop = FALSE]
+        if (nrow(ev_df) > 0) DBI::dbAppendTable(con, "cds_evidence", ev_df)
+      }
+    }
+
     populate_phage_alternative_starts(con, p_id, genome_seq = new_genome_seq)
   })
 
+  invisible(TRUE)
+}
+
+#' Query Raw Multi-Tool CDS Evidence for a Genome
+#'
+#' @param pool Database pool or DBI connection.
+#' @param genome_id Character genome/phage ID.
+#' @return A data.frame of \code{cds_evidence} rows (or empty data.frame).
+#' @export
+query_cds_evidence <- function(pool, genome_id) {
+  if (is.null(pool) || is.null(genome_id) || !nzchar(trimws(as.character(genome_id[1])))) {
+    return(data.frame())
+  }
+  if (!("cds_evidence" %in% DBI::dbListTables(pool))) {
+    return(data.frame())
+  }
+  DBI::dbGetQuery(
+    pool,
+    "SELECT * FROM cds_evidence WHERE genome_id = ? ORDER BY start ASC",
+    params = list(trimws(as.character(genome_id[1])))
+  )
+}
+
+#' Query Saved CDS Curations for a Genome
+#'
+#' @param pool Database pool or DBI connection.
+#' @param genome_id Character genome/phage ID.
+#' @return A data.frame of \code{cds_curations} rows.
+#' @export
+query_cds_curations <- function(pool, genome_id) {
+  if (is.null(pool) || is.null(genome_id) || !nzchar(trimws(as.character(genome_id[1])))) {
+    return(data.frame())
+  }
+  if (!("cds_curations" %in% DBI::dbListTables(pool))) {
+    return(data.frame())
+  }
+  DBI::dbGetQuery(
+    pool,
+    "SELECT * FROM cds_curations WHERE genome_id = ?",
+    params = list(trimws(as.character(genome_id[1])))
+  )
+}
+
+#' Save or Update a Manual CDS Curation in cds_curations
+#'
+#' @param pool Database pool or DBI connection.
+#' @param genome_id Character genome/phage ID.
+#' @param locus_tag Character locus tag.
+#' @param curated_product Curated product description.
+#' @param curated_category Curated PHROG functional category.
+#' @param curator_note Optional curator note.
+#' @return Invisible \code{TRUE} on success.
+#' @export
+save_cds_curation <- function(pool,
+                              genome_id,
+                              locus_tag,
+                              curated_product,
+                              curated_category,
+                              curator_note = "") {
+  stopifnot(!is.null(pool), !is.null(genome_id), nzchar(trimws(genome_id)))
+  stopifnot(!is.null(locus_tag), nzchar(trimws(locus_tag)))
+  stopifnot(!is.null(curated_product), nzchar(trimws(curated_product)))
+
+  g_id <- trimws(as.character(genome_id[1]))
+  l_tag <- trimws(as.character(locus_tag[1]))
+  prod <- trimws(as.character(curated_product[1]))
+  cat_val <- if (!is.null(curated_category) && nzchar(trimws(as.character(curated_category[1])))) {
+    trimws(as.character(curated_category[1]))
+  } else {
+    "unknown function"
+  }
+  note_val <- if (!is.null(curator_note) && !is.na(curator_note[1])) trimws(as.character(curator_note[1])) else ""
+
+  pool::poolWithTransaction(pool, function(con) {
+    migrate_cds_consensus_tables(con)
+    DBI::dbExecute(
+      con,
+      "INSERT OR REPLACE INTO cds_curations (genome_id, locus_tag, curated_product, curated_category, curator_note, updated_at)
+       VALUES (?, ?, ?, ?, ?, datetime('now'))",
+      params = list(g_id, l_tag, prod, cat_val, note_val)
+    )
+  })
+  invisible(TRUE)
+}
+
+#' Delete a Manual CDS Curation from cds_curations
+#'
+#' @param pool Database pool or DBI connection.
+#' @param genome_id Character genome/phage ID.
+#' @param locus_tag Character locus tag.
+#' @return Invisible \code{TRUE} on success.
+#' @export
+delete_cds_curation <- function(pool, genome_id, locus_tag) {
+  if (is.null(pool) || is.null(genome_id) || is.null(locus_tag)) return(invisible(FALSE))
+  if (!("cds_curations" %in% DBI::dbListTables(pool))) return(invisible(TRUE))
+  DBI::dbExecute(
+    pool,
+    "DELETE FROM cds_curations WHERE genome_id = ? AND locus_tag = ?",
+    params = list(trimws(as.character(genome_id[1])), trimws(as.character(locus_tag[1])))
+  )
   invisible(TRUE)
 }
 

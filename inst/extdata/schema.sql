@@ -226,3 +226,49 @@ CREATE TABLE IF NOT EXISTS alternative_starts (
 
 CREATE INDEX IF NOT EXISTS idx_alt_starts_feature ON alternative_starts(feature_id, protein_len DESC);
 CREATE INDEX IF NOT EXISTS idx_alt_starts_phage ON alternative_starts(phage_id, feature_id);
+
+-- ----------------------------------------------------------------------------
+-- 11. CDS Evidence & Curations: Raw multi-tool metrics for dynamic consensus
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS cds_evidence (
+    genome_id                TEXT NOT NULL,
+    locus_tag                TEXT NOT NULL,
+    contig                   TEXT,
+    start                    INTEGER,
+    end                      INTEGER,
+    strand                   INTEGER,
+    pk_annot                 TEXT,
+    pk_category              TEXT,
+    pk_phrog                 TEXT,
+    pk_evalue                REAL,
+    pk_pident                REAL,
+    pk_qcov                  REAL,
+    pk_card                  TEXT,
+    pk_vfdb                  TEXT,
+    pk_defensefinder         TEXT,
+    pk_acr                   TEXT,
+    ph_product               TEXT,
+    ph_function              TEXT,
+    ph_phrog                 TEXT,
+    ph_annotation_confidence TEXT,
+    ph_prostt5_conf          REAL,
+    ph_evalue                REAL,
+    ph_qcov                  REAL,
+    ph_tcov                  REAL,
+    py_function              TEXT,
+    py_confidence            REAL,
+    py_score                 REAL,
+    PRIMARY KEY (genome_id, locus_tag),
+    FOREIGN KEY (genome_id) REFERENCES phages(phage_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS cds_curations (
+    genome_id        TEXT NOT NULL,
+    locus_tag        TEXT NOT NULL,
+    curated_product  TEXT NOT NULL,
+    curated_category TEXT NOT NULL,
+    curator_note     TEXT,
+    updated_at       TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (genome_id, locus_tag),
+    FOREIGN KEY (genome_id) REFERENCES phages(phage_id) ON DELETE CASCADE
+);

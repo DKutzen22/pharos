@@ -139,6 +139,7 @@ init_pharos_db <- function(pool, schema_path = NULL) {
   migrate_gene_predictions_table(pool)
   migrate_annotation_history_table(pool)
   migrate_alternative_starts_table(pool)
+  migrate_cds_consensus_tables(pool)
 
   invisible(TRUE)
 }
@@ -151,6 +152,67 @@ init_pharos_db <- function(pool, schema_path = NULL) {
 #' @export
 init_db <- function(pool, schema_path = NULL) {
   init_pharos_db(pool, schema_path)
+}
+
+#' Migrate cds_evidence and cds_curations tables for dynamic consensus
+#'
+#' @param pool A database pool or DBI connection.
+#' @return Invisible TRUE on success.
+#' @export
+migrate_cds_consensus_tables <- function(pool) {
+  exec_migration <- function(con) {
+    DBI::dbExecute(con, "
+      CREATE TABLE IF NOT EXISTS cds_evidence (
+        genome_id                TEXT NOT NULL,
+        locus_tag                TEXT NOT NULL,
+        contig                   TEXT,
+        start                    INTEGER,
+        end                      INTEGER,
+        strand                   INTEGER,
+        pk_annot                 TEXT,
+        pk_category              TEXT,
+        pk_phrog                 TEXT,
+        pk_evalue                REAL,
+        pk_pident                REAL,
+        pk_qcov                  REAL,
+        pk_card                  TEXT,
+        pk_vfdb                  TEXT,
+        pk_defensefinder         TEXT,
+        pk_acr                   TEXT,
+        ph_product               TEXT,
+        ph_function              TEXT,
+        ph_phrog                 TEXT,
+        ph_annotation_confidence TEXT,
+        ph_prostt5_conf          REAL,
+        ph_evalue                REAL,
+        ph_qcov                  REAL,
+        ph_tcov                  REAL,
+        py_function              TEXT,
+        py_confidence            REAL,
+        py_score                 REAL,
+        PRIMARY KEY (genome_id, locus_tag),
+        FOREIGN KEY (genome_id) REFERENCES phages(phage_id) ON DELETE CASCADE
+      );
+    ")
+    DBI::dbExecute(con, "
+      CREATE TABLE IF NOT EXISTS cds_curations (
+        genome_id        TEXT NOT NULL,
+        locus_tag        TEXT NOT NULL,
+        curated_product  TEXT NOT NULL,
+        curated_category TEXT NOT NULL,
+        curator_note     TEXT,
+        updated_at       TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (genome_id, locus_tag),
+        FOREIGN KEY (genome_id) REFERENCES phages(phage_id) ON DELETE CASCADE
+      );
+    ")
+    invisible(TRUE)
+  }
+  if (inherits(pool, "Pool")) {
+    pool::poolWithTransaction(pool, exec_migration)
+  } else {
+    exec_migration(pool)
+  }
 }
 
 #' Migrate annotations table to add metrics_json column

@@ -12,7 +12,8 @@ db_insert_phage_transaction(
   safety_flags_df = NULL,
   gc_tracks_df = NULL,
   phantom_run_df = NULL,
-  gene_predictions_df = NULL
+  gene_predictions_df = NULL,
+  cds_evidence_df = NULL
 )
 }
 \arguments{
@@ -31,6 +32,8 @@ db_insert_phage_transaction(
 \item{phantom_run_df}{Optional data.frame containing PHANTOM execution metadata.}
 
 \item{gene_predictions_df}{Optional data.frame of ab-initio gene predictions.}
+
+\item{cds_evidence_df}{Optional data.frame of raw per-CDS tool evidence for \code{cds_evidence}.}
 }
 \value{
 Invisibly returns \code{TRUE} upon successful transaction commit.

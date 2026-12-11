@@ -44,6 +44,20 @@ normalize_circular_coordinates <- function(features_df,
   if (!"flag_type" %in% colnames(df)) df$flag_type <- ""
   if (!"safety_severity" %in% colnames(df)) df$safety_severity <- ""
   if (!"phrog_category" %in% colnames(df)) df$phrog_category <- "unknown function"
+  if ("consensus_category" %in% colnames(df)) {
+    use_cc <- !is.na(df$consensus_category) & nzchar(df$consensus_category)
+    df$phrog_category[use_cc] <- df$consensus_category[use_cc]
+  }
+  if ("consensus_product" %in% colnames(df)) {
+    use_cp <- !is.na(df$consensus_product) & nzchar(df$consensus_product)
+    df$product[use_cp] <- df$consensus_product[use_cp]
+  }
+  if (!"consensus_status" %in% colnames(df)) df$consensus_status <- "UNKNOWN"
+  if (!"evidence_mask" %in% colnames(df)) df$evidence_mask <- "NONE"
+  df$consensus_opacity <- ifelse(
+    df$consensus_status %in% c("LOW_FOLD_SYNTENY", "RESCUED_SYNTENY"), 0.65,
+    ifelse(df$consensus_status == "DARK_MATTER", 0.50, 1.0)
+  )
   if (!"product" %in% colnames(df)) df$product <- ""
   if (!"locus_tag" %in% colnames(df)) {
     df$locus_tag <- if ("gene_id" %in% colnames(df)) {
@@ -294,6 +308,8 @@ build_gosling_phage_view <- function(features_df,
     shiny.gosling::visual_channel_tooltip(field = "gene_symbol", type = "nominal", alt = "Gene"),
     shiny.gosling::visual_channel_tooltip(field = "product", type = "nominal", alt = "Product"),
     shiny.gosling::visual_channel_tooltip(field = "phrog_category", type = "nominal", alt = "PHROG Category"),
+    shiny.gosling::visual_channel_tooltip(field = "consensus_status", type = "nominal", alt = "Consensus Status"),
+    shiny.gosling::visual_channel_tooltip(field = "evidence_mask", type = "nominal", alt = "Evidence Mask"),
     shiny.gosling::visual_channel_tooltip(field = "start", type = "genomic", alt = "Start Position (bp)"),
     shiny.gosling::visual_channel_tooltip(field = "end", type = "genomic", alt = "End Position (bp)"),
     shiny.gosling::visual_channel_tooltip(field = "strand_label", type = "nominal", alt = "Strand"),

@@ -293,9 +293,10 @@ select_hierarchical_annotation <- function(annots) {
 #' @param pool Database pool or DBI connection.
 #' @param phage_id Identifier of the phage isolate to export.
 #' @param output_file Optional output filepath. If NULL, returns the GenBank flatfile as a character string.
+#' @param consensus_df Optional data.frame from \code{resolve_cds_consensus()} reflecting active thresholds/curations.
 #' @return If output_file is provided, invisibly returns output_file; otherwise returns GenBank string.
 #' @export
-export_phage_to_genbank <- function(pool, phage_id, output_file = NULL) {
+export_phage_to_genbank <- function(pool, phage_id, output_file = NULL, consensus_df = NULL) {
   stopifnot(!is.null(phage_id), nzchar(phage_id))
 
   phage_meta <- DBI::dbGetQuery(
@@ -384,6 +385,18 @@ export_phage_to_genbank <- function(pool, phage_id, output_file = NULL) {
 
       f_annots <- annots_by_feat[[as.character(feat$feature_id)]]
       best_call <- select_hierarchical_annotation(f_annots)
+      c_status <- NULL
+      c_mask <- NULL
+      if (!is.null(consensus_df) && is.data.frame(consensus_df) && nrow(consensus_df) > 0 && "locus_tag" %in% colnames(consensus_df)) {
+        c_hit <- consensus_df[consensus_df$locus_tag == feat$locus_tag, , drop = FALSE]
+        if (nrow(c_hit) > 0) {
+          if ("consensus_product" %in% colnames(c_hit) && !is.na(c_hit$consensus_product[1])) best_call$product <- c_hit$consensus_product[1]
+          if ("consensus_category" %in% colnames(c_hit) && !is.na(c_hit$consensus_category[1])) best_call$func <- c_hit$consensus_category[1]
+          if ("consensus_phrog" %in% colnames(c_hit) && !is.na(c_hit$consensus_phrog[1])) best_call$phrog <- c_hit$consensus_phrog[1]
+          if ("consensus_status" %in% colnames(c_hit)) c_status <- c_hit$consensus_status[1]
+          if ("evidence_mask" %in% colnames(c_hit)) c_mask <- c_hit$evidence_mask[1]
+        }
+      }
 
       # Qualifiers
       q_lines <- character(0)
@@ -406,6 +419,14 @@ export_phage_to_genbank <- function(pool, phage_id, output_file = NULL) {
       # inference
       if (!is.null(best_call$inference)) {
         q_lines <- c(q_lines, format_genbank_qualifier("inference", best_call$inference))
+      }
+      if (!is.null(consensus_df) && is.data.frame(consensus_df) && nrow(consensus_df) > 0 && "locus_tag" %in% colnames(consensus_df)) {
+        c_hit <- consensus_df[consensus_df$locus_tag == feat$locus_tag, , drop = FALSE]
+        if (nrow(c_hit) > 0) {
+          c_note <- sprintf("consensus_status=%s; evidence_mask=%s; consensus_category=%s",
+                            c_hit$consensus_status[1], c_hit$evidence_mask[1], c_hit$consensus_category[1])
+          q_lines <- c(q_lines, format_genbank_qualifier("note", c_note))
+        }
       }
       # transl_table=11 for CDS
       if (feat_type_str == "CDS") {
@@ -474,9 +495,10 @@ export_phage_to_genbank <- function(pool, phage_id, output_file = NULL) {
 #' @param pool Database pool or DBI connection.
 #' @param phage_id Identifier of the phage isolate to export.
 #' @param output_file Output filepath.
+#' @param consensus_df Optional data.frame from \code{resolve_cds_consensus()} reflecting active thresholds/curations.
 #' @return Output file path invisibly.
 #' @export
-export_phage_to_gff3 <- function(pool, phage_id, output_file) {
+export_phage_to_gff3 <- function(pool, phage_id, output_file, consensus_df = NULL) {
   stopifnot(!is.null(phage_id), nzchar(phage_id), !is.null(output_file), nzchar(output_file))
 
   phage_meta <- DBI::dbGetQuery(
@@ -528,6 +550,18 @@ export_phage_to_gff3 <- function(pool, phage_id, output_file) {
       feat <- features[i, ]
       f_annots <- annots_by_feat[[as.character(feat$feature_id)]]
       best_call <- select_hierarchical_annotation(f_annots)
+      c_status <- NULL
+      c_mask <- NULL
+      if (!is.null(consensus_df) && is.data.frame(consensus_df) && nrow(consensus_df) > 0 && "locus_tag" %in% colnames(consensus_df)) {
+        c_hit <- consensus_df[consensus_df$locus_tag == feat$locus_tag, , drop = FALSE]
+        if (nrow(c_hit) > 0) {
+          if ("consensus_product" %in% colnames(c_hit) && !is.na(c_hit$consensus_product[1])) best_call$product <- c_hit$consensus_product[1]
+          if ("consensus_category" %in% colnames(c_hit) && !is.na(c_hit$consensus_category[1])) best_call$func <- c_hit$consensus_category[1]
+          if ("consensus_phrog" %in% colnames(c_hit) && !is.na(c_hit$consensus_phrog[1])) best_call$phrog <- c_hit$consensus_phrog[1]
+          if ("consensus_status" %in% colnames(c_hit)) c_status <- c_hit$consensus_status[1]
+          if ("evidence_mask" %in% colnames(c_hit)) c_mask <- c_hit$evidence_mask[1]
+        }
+      }
 
       start_1based <- feat$start_pos + 1L
       end_1based <- feat$end_pos
@@ -556,6 +590,12 @@ export_phage_to_gff3 <- function(pool, phage_id, output_file) {
       if (!is.null(best_call$inference)) {
         attrs <- paste0(attrs, ";inference=", encode_gff(best_call$inference))
       }
+      if (!is.null(c_status) && nzchar(c_status)) {
+        attrs <- paste0(attrs, ";consensus_status=", encode_gff(c_status))
+      }
+      if (!is.null(c_mask) && nzchar(c_mask)) {
+        attrs <- paste0(attrs, ";evidence_mask=", encode_gff(c_mask))
+      }
 
       row_line <- paste(
         seq_id,
@@ -574,5 +614,17 @@ export_phage_to_gff3 <- function(pool, phage_id, output_file) {
   }
 
   writeLines(c(header, rows), output_file)
+  invisible(output_file)
+}
+
+#' Export Active Dynamic Consensus Table to TSV
+#'
+#' @param consensus_df Data frame returned by \code{resolve_cds_consensus()}.
+#' @param output_file Output TSV filepath.
+#' @return Output file path invisibly.
+#' @export
+export_consensus_tsv <- function(consensus_df, output_file) {
+  stopifnot(!is.null(consensus_df), is.data.frame(consensus_df), !is.null(output_file), nzchar(output_file))
+  utils::write.table(consensus_df, file = output_file, sep = "\t", row.names = FALSE, quote = FALSE)
   invisible(output_file)
 }
