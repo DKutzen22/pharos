@@ -172,6 +172,10 @@ parse_simple_yaml <- function(filepath) {
 #' @param filepath Target filepath.
 write_simple_phantom_config <- function(cfg, filepath) {
   s <- cfg$settings
+  db <- if (is.list(cfg$database)) cfg$database else list()
+  db_dir <- if (is.null(db$db_dir) || !nzchar(db$db_dir)) "workflow/databases" else as.character(db$db_dir)
+  db_version <- if (is.null(db$db_version) || !nzchar(db$db_version)) "v1.0.0" else as.character(db$db_version)
+  db_base_url <- if (is.null(db$db_base_url) || !nzchar(db$db_base_url)) "https://db.kutzen.org/phantom" else as.character(db$db_base_url)
   t_gms <- if (is.null(cfg$threads$genemarks)) 2L else as.integer(cfg$threads$genemarks)
   gms_enabled <- if (is.null(s$genemarks$enabled)) FALSE else isTRUE(s$genemarks$enabled)
   gms_mode <- if (is.null(s$genemarks$mode)) "gms2" else as.character(s$genemarks$mode)
@@ -193,9 +197,9 @@ write_simple_phantom_config <- function(cfg, filepath) {
     '  environments: "../envs"',
     "",
     "database:",
-    '  pharokka: "workflow/databases/pharokka"',
-    '  phold: "workflow/databases/phold"',
-    '  phynteny: "workflow/databases/phynteny/models"',
+    sprintf('  db_dir: "%s"', db_dir),
+    sprintf('  db_version: "%s"', db_version),
+    sprintf('  db_base_url: "%s"', db_base_url),
     '  defense_finder: "workflow/databases/defense_finder"',
     '  checkv: "workflow/databases/checkv/checkv-db-v1.5"',
     '  viral_verify: "workflow/databases/viral_verify/nbc_hmms.hmm.gz"',

@@ -1074,7 +1074,35 @@ read_job_log_tail <- function(job_handle, n_lines = 50) {
   if (length(lines) == 0) return(character(0))
 
   tail_len <- min(length(lines), n_lines)
-  utils::tail(lines, tail_len)
+  out <- utils::tail(lines, tail_len)
+
+  # When a job fails, also surface the tail of the most recent tool/rule log
+  # under <run_dir>/logs/ so users see the underlying error in Pharos without opening Terminal.
+  if (identical(job_handle$status, "failed") && !is.null(job_handle$run_dir) && dir.exists(job_handle$run_dir)) {
+    logs_dir <- file.path(job_handle$run_dir, "logs")
+    if (dir.exists(logs_dir)) {
+      rule_logs <- list.files(logs_dir, pattern = "\\.log$", recursive = TRUE, full.names = TRUE)
+      rule_logs <- rule_logs[!grepl("phantom_run", rule_logs, fixed = TRUE)]
+      if (length(rule_logs) > 0) {
+        info <- file.info(rule_logs)
+        non_empty <- rule_logs[!is.na(info$size) & info$size > 0]
+        if (length(non_empty) > 0) {
+          latest_log <- non_empty[which.max(info[non_empty, "mtime"])]
+          tool_lines <- tryCatch(readLines(latest_log, warn = FALSE), error = function(e) character(0))
+          if (length(tool_lines) > 0) {
+            out <- c(
+              out,
+              "",
+              sprintf("--- Tool Log (%s) ---", basename(latest_log)),
+              utils::tail(tool_lines, min(length(tool_lines), 25L))
+            )
+          }
+        }
+      }
+    }
+  }
+
+  out
 }
 
 #' Detect Active Milestone from Job Logs
