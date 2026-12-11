@@ -8,7 +8,8 @@ install_phantom_from_github(
   repo = "DKutzen22/phantom",
   install_dir = NULL,
   backend = c("local", "wsl", "docker"),
-  backend_opts = list()
+  backend_opts = list(),
+  async = FALSE
 )
 }
 \arguments{
@@ -21,6 +22,9 @@ install_phantom_from_github(
 
 \item{backend_opts}{Optional named list of backend-specific options
 (\code{wsl_distro}, \code{docker_image}).}
+
+\item{async}{Logical; if \code{TRUE}, spawns long-running setup scripts via
+\code{processx} and returns a running job handle with \code{log_file}.}
 }
 \value{
 A list with \code{installed}, \code{install_dir}, \code{version}, and \code{backend}.

@@ -145,6 +145,7 @@ mod_ingest_ui <- function(id) {
                   )
                 )
               ),
+              shiny::uiOutput(ns("phantom_install_banner")),
               shiny::uiOutput(ns("phantom_db_banner")),
               shiny::div(
                 class = "mt-3 d-flex align-items-center gap-3 flex-wrap",
@@ -516,6 +517,8 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
     live_log_text <- shiny::reactiveVal("Waiting for pipeline trigger...")
     db_install_job <- shiny::reactiveVal(tryCatch(discover_active_db_install(), error = function(e) NULL))
     db_install_log_tick <- shiny::reactiveVal(0L)
+    phantom_install_job <- shiny::reactiveVal(NULL)
+    phantom_install_log_tick <- shiny::reactiveVal(0L)
     db_check_trigger <- shiny::reactiveVal(0)
 
     # Load initial config settings into inputs
@@ -760,8 +763,13 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
       }
     })
 
-    # Install latest PHANTOM release from GitHub on user confirmation
+    # Install latest PHANTOM release from GitHub on user confirmation (async via processx)
     shiny::observeEvent(input$btn_install_phantom, {
+      cur_inst <- phantom_install_job()
+      if (!is.null(cur_inst) && identical(cur_inst$status, "running")) {
+        shiny::showNotification("PHANTOM installation is already in progress.", type = "message", session = session)
+        return()
+      }
       selected_backend <- if (!is.null(input$pipeline_backend)) input$pipeline_backend else "auto"
       install_backend <- if (selected_backend %in% c("local", "wsl", "docker")) {
         selected_backend
@@ -774,15 +782,24 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
         wsl_distro = input$backend_wsl_distro,
         docker_image = input$backend_docker_image
       )
-      shiny::withProgress(message = sprintf("Setting up PHANTOM (%s backend)...", install_backend), value = 0.3, {
+      shiny::withProgress(message = sprintf("Preparing PHANTOM (%s backend)...", install_backend), value = 0.25, {
         res <- tryCatch({
-          install_phantom_from_github(backend = install_backend, backend_opts = backend_opts)
+          install_phantom_from_github(backend = install_backend, backend_opts = backend_opts, async = TRUE)
         }, error = function(e) {
+          phantom_install_job(list(status = "failed", error_msg = e$message, log_tail = "", backend = install_backend))
           shiny::showNotification(paste("PHANTOM installation failed:", e$message), type = "error", session = session)
           NULL
         })
-        if (!is.null(res) && isTRUE(res$installed)) {
+        if (!is.null(res) && identical(res$status, "running")) {
           shiny::removeModal()
+          phantom_install_job(res)
+          status_msg(list(
+            type = "info",
+            text = sprintf("Installing PHANTOM (%s, %s backend) in background (PID %s)...", res$version, install_backend, as.character(res$pid))
+          ))
+        } else if (!is.null(res) && isTRUE(res$installed)) {
+          shiny::removeModal()
+          db_check_trigger(db_check_trigger() + 1)
           status_msg(list(
             type = "success",
             text = sprintf("Installed PHANTOM (%s, %s backend) to %s. Click 'Launch Pipeline' to start your run.", res$version, install_backend, res$install_dir)
@@ -791,6 +808,105 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
         }
       })
     }, ignoreInit = TRUE)
+
+    output$phantom_install_banner <- shiny::renderUI({
+      phantom_install_log_tick()
+      inst_job <- phantom_install_job()
+      if (is.null(inst_job)) return(NULL)
+
+      if (identical(inst_job$status, "running")) {
+        log_tail <- if (!is.null(inst_job$log_file) && file.exists(inst_job$log_file)) {
+          lines <- tryCatch(readLines(inst_job$log_file, warn = FALSE), error = function(e) character(0))
+          if (length(lines) > 0) paste(utils::tail(lines, 6), collapse = "\n") else "Waiting for installer output..."
+        } else {
+          "Waiting for installer output..."
+        }
+        return(shiny::div(
+          class = "alert alert-info mt-3 mb-0",
+          shiny::div(
+            class = "d-flex align-items-center justify-content-between gap-3 flex-wrap",
+            shiny::div(
+              class = "d-flex align-items-center gap-2",
+              shiny::tags$span(class = "spinner-border spinner-border-sm"),
+              shiny::tags$span(
+                shiny::tags$strong(sprintf("Installing PHANTOM (%s, %s)... ", inst_job$version, inst_job$backend)),
+                sprintf("PID %s | Log: %s", as.character(inst_job$pid), inst_job$log_file)
+              )
+            )
+          ),
+          shiny::tags$pre(
+            class = "mt-2 mb-0 p-2 bg-white border rounded fs-8 text-dark",
+            style = "max-height: 120px; overflow-y: auto; white-space: pre-wrap;",
+            log_tail
+          )
+        ))
+      }
+
+      if (identical(inst_job$status, "failed")) {
+        return(shiny::div(
+          class = "alert alert-danger mt-3 mb-0",
+          shiny::div(
+            class = "d-flex align-items-center justify-content-between gap-3 flex-wrap",
+            shiny::div(shiny::tags$strong("PHANTOM installation failed: "), inst_job$error_msg),
+            shiny::div(
+              class = "d-flex align-items-center gap-2",
+              shiny::actionButton(session$ns("btn_install_phantom"), "Retry Install", class = "btn-danger btn-sm", icon = shiny::icon("redo")),
+              shiny::actionButton(session$ns("btn_dismiss_phantom_install_err"), "Dismiss", class = "btn-outline-secondary btn-sm")
+            )
+          ),
+          if (!is.null(inst_job$log_tail) && nzchar(inst_job$log_tail)) {
+            shiny::tags$pre(
+              class = "mt-2 mb-0 p-2 bg-white border rounded fs-8 text-dark",
+              style = "max-height: 120px; overflow-y: auto; white-space: pre-wrap;",
+              inst_job$log_tail
+            )
+          }
+        ))
+      }
+      NULL
+    })
+
+    shiny::observeEvent(input$btn_dismiss_phantom_install_err, {
+      phantom_install_job(NULL)
+    }, ignoreInit = TRUE)
+
+    shiny::observe({
+      inst_job <- phantom_install_job()
+      if (is.null(inst_job) || !identical(inst_job$status, "running")) return()
+
+      shiny::invalidateLater(2000, session)
+      cur <- shiny::isolate(phantom_install_job())
+      if (is.null(cur) || !identical(cur$status, "running")) return()
+
+      proc <- cur$process
+      alive <- if (inherits(proc, "process")) proc$is_alive() else is_pid_alive(cur$pid)
+      if (isTRUE(alive)) {
+        phantom_install_log_tick(shiny::isolate(phantom_install_log_tick()) + 1L)
+        return()
+      }
+
+      exit_status <- if (inherits(proc, "process")) proc$get_exit_status() else 0L
+      if (!is.null(exit_status) && identical(as.integer(exit_status), 0L)) {
+        phantom_install_job(NULL)
+        db_check_trigger(db_check_trigger() + 1)
+        status_msg(list(
+          type = "success",
+          text = sprintf("Installed PHANTOM (%s, %s backend) to %s. Download reference DBs if prompted below, or click 'Launch Pipeline'.", cur$version, cur$backend, cur$install_dir)
+        ))
+        shiny::showNotification(sprintf("PHANTOM (%s) installed!", cur$version), type = "message", session = session)
+      } else {
+        tail_lines <- if (!is.null(cur$log_file) && file.exists(cur$log_file)) {
+          utils::tail(readLines(cur$log_file, warn = FALSE), 10)
+        } else {
+          character(0)
+        }
+        cur$status <- "failed"
+        cur$error_msg <- sprintf("Exited with status %s. See log: %s", as.character(exit_status), cur$log_file)
+        cur$log_tail <- paste(tail_lines, collapse = "\n")
+        phantom_install_job(cur)
+        status_msg(list(type = "danger", text = paste("PHANTOM installation failed:", cur$error_msg)))
+      }
+    })
 
     # Reference Database Status Banner & Async Download
     output$phantom_db_banner <- shiny::renderUI({

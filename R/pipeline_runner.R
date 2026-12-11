@@ -314,14 +314,52 @@ detect_phantom_installation <- function(phantom_root = NULL,
 #' @param backend Target backend: \code{"local"}, \code{"wsl"}, or \code{"docker"}.
 #' @param backend_opts Optional named list of backend-specific options
 #'   (\code{wsl_distro}, \code{docker_image}).
-#' @return A list with \code{installed}, \code{install_dir}, \code{version}, and \code{backend}.
+#' @param async Logical; if \code{TRUE}, spawns long-running setup scripts
+#'   (\code{install_phantom.sh}, \code{docker pull}, or WSL setup) via
+#'   \code{processx} and returns a running job handle with \code{log_file}.
+#' @return A list with \code{installed}, \code{install_dir}, \code{version}, \code{backend},
+#'   and (when \code{async = TRUE}) \code{status}, \code{process}, \code{pid}, and \code{log_file}.
 #' @export
 install_phantom_from_github <- function(repo = "DKutzen22/phantom",
                                         install_dir = NULL,
                                         backend = c("local", "wsl", "docker"),
-                                        backend_opts = list()) {
+                                        backend_opts = list(),
+                                        async = FALSE) {
   backend <- match.arg(backend)
   if (is.null(backend_opts)) backend_opts <- list()
+
+  spawn_async_install <- function(cmd, cmd_args, wd, install_target, ver, bk) {
+    state_dir <- if (!identical(.Platform$OS.type, "windows")) {
+      file.path(Sys.getenv("HOME"), ".local", "share", "pharos")
+    } else {
+      tools::R_user_dir("pharos", which = "data")
+    }
+    if (!dir.exists(state_dir)) dir.create(state_dir, recursive = TRUE)
+    log_file <- file.path(state_dir, "phantom_install.log")
+    if (file.exists(log_file)) unlink(log_file)
+
+    exec_env <- build_phantom_exec_env(cmd)
+    proc <- processx::process$new(
+      command = cmd,
+      args = cmd_args,
+      wd = wd,
+      env = exec_env,
+      stdout = log_file,
+      stderr = "2>&1",
+      cleanup = FALSE,
+      cleanup_tree = FALSE
+    )
+    list(
+      installed = FALSE,
+      status = "running",
+      process = proc,
+      pid = tryCatch(as.integer(proc$get_pid()), error = function(e) NA_integer_),
+      log_file = log_file,
+      install_dir = install_target,
+      version = ver,
+      backend = bk
+    )
+  }
 
   if (identical(backend, "wsl")) {
     wsl_exec <- Sys.which("wsl")
@@ -339,6 +377,9 @@ install_phantom_from_github <- function(repo = "DKutzen22/phantom",
       "mkdir -p ~/.local/share/pharos && rm -rf %s && (git clone --depth 1 https://github.com/%s.git %s || (mkdir -p %s && curl -fsSL https://github.com/%s/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C %s)) && python3 -m pip install --user -e %s",
       wsl_target, repo, wsl_target, wsl_target, repo, wsl_target, wsl_target
     )
+    if (isTRUE(async)) {
+      return(spawn_async_install(wsl_exec, c(wsl_prefix, "bash", "-lc", wsl_cmd), getwd(), wsl_target, "latest", "wsl"))
+    }
     rc <- suppressWarnings(system2(wsl_exec, c(wsl_prefix, "bash", "-lc", shQuote(wsl_cmd))))
     if (!identical(as.integer(rc), 0L)) {
       stop("Failed to install PHANTOM inside WSL2 (exit status ", rc, ").")
@@ -360,6 +401,9 @@ install_phantom_from_github <- function(repo = "DKutzen22/phantom",
       trimws(backend_opts$docker_image)
     } else {
       "ghcr.io/dkutzen22/phantom:latest"
+    }
+    if (isTRUE(async)) {
+      return(spawn_async_install(docker_exec, c("pull", img_name), getwd(), img_name, img_name, "docker"))
     }
     rc <- suppressWarnings(system2(docker_exec, c("pull", shQuote(img_name))))
     if (!identical(as.integer(rc), 0L)) {
@@ -424,6 +468,16 @@ install_phantom_from_github <- function(repo = "DKutzen22/phantom",
   if (!identical(.Platform$OS.type, "windows") && file.exists(install_script)) {
     bash_exec <- Sys.which("bash")
     if (!nzchar(bash_exec)) bash_exec <- "/bin/bash"
+    if (isTRUE(async)) {
+      return(spawn_async_install(
+        bash_exec,
+        c(install_script, "--dir", target_dir, "--skip-download", "--skip-db-install"),
+        target_dir,
+        target_dir,
+        ver_label,
+        "local"
+      ))
+    }
     out <- suppressWarnings(system2(
       bash_exec,
       c(shQuote(install_script), "--dir", shQuote(target_dir), "--skip-download", "--skip-db-install"),
