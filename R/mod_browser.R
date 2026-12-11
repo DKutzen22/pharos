@@ -1679,7 +1679,19 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
       phynteny_row <- if (nrow(annots_df) > 0) annots_df[annots_df$tool_source == "phynteny", ] else data.frame()
       genbank_row  <- if (nrow(annots_df) > 0) annots_df[annots_df$tool_source == "genbank", ] else data.frame()
 
-      render_tool_metrics <- function(row_df, notes_str = NULL) {
+      metric_info_icon <- function(tip_text) {
+        bslib::tooltip(
+          shiny::tags$span(
+            class = "text-muted ms-1",
+            style = "cursor: help;",
+            shiny::icon("info-circle")
+          ),
+          tip_text,
+          placement = "top"
+        )
+      }
+
+      render_tool_metrics <- function(row_df, notes_str = NULL, tool_key = "pharokka") {
         has_row <- is.data.frame(row_df) && nrow(row_df) > 0
         bit_val <- if (has_row && "bitscore" %in% names(row_df) && !is.na(row_df$bitscore[1])) row_df$bitscore[1] else NA_real_
         eval_val <- if (has_row && "evalue" %in% names(row_df) && !is.na(row_df$evalue[1])) row_df$evalue[1] else NA_real_
@@ -1697,6 +1709,23 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         if (is.na(bit_val) && is.na(eval_val) && is.na(conf_val) && !has_metrics && !has_notes) {
           return(NULL)
         }
+
+        bit_tip <- switch(
+          tool_key,
+          "phold" = "3D structural alignment score (in bits) from Foldseek comparing ProstT5 3Di tokens against the Phold PHROG structure database.",
+          "Sequence-alignment quality score (in bits) from MMseqs2 or PyHMMER profile-HMM hits against the PHROG database."
+        )
+        eval_tip <- switch(
+          tool_key,
+          "phold" = "Expected number of random 3Di structural alignments with this score or better in the Phold Foldseek database. Closer to 0 means higher significance.",
+          "Expected number of random PHROG hits with this score or better in the Pharokka target database (m * n * 2^-S'). Closer to 0 means higher significance."
+        )
+        conf_tip <- switch(
+          tool_key,
+          "phold" = "Mean ProstT5 per-residue confidence (prostt5_confidence / 100, 0-100%) for translating amino acid sequence into 3Di structural tokens.",
+          "phynteny" = "Softmax probability (0-100%) from Phynteny's Transformer model predicting PHROG functional category from surrounding gene order and strand.",
+          "Normalized model confidence score (0-100%)."
+        )
 
         metric_label_map <- c(
           method = "Method",
@@ -1720,14 +1749,14 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
               class = "d-flex gap-3 mb-2",
               if (!is.na(bit_val)) {
                 shiny::div(
-                  shiny::tags$small(class = "text-secondary fs-8 d-block fw-bold text-uppercase", "Bitscore"),
+                  shiny::tags$small(class = "text-secondary fs-8 d-flex align-items-center fw-bold text-uppercase", "Bitscore", metric_info_icon(bit_tip)),
                   shiny::tags$span(class = "font-monospace fw-bold fs-7 text-main", sprintf("%.1f", bit_val))
                 )
               },
               if (!is.na(eval_val)) {
                 eval_str <- if (eval_val == 0) "0.0" else sprintf("%.2e", eval_val)
                 shiny::div(
-                  shiny::tags$small(class = "text-secondary fs-8 d-block fw-bold text-uppercase", "E-value"),
+                  shiny::tags$small(class = "text-secondary fs-8 d-flex align-items-center fw-bold text-uppercase", "E-value", metric_info_icon(eval_tip)),
                   shiny::tags$span(class = "font-monospace fw-bold fs-7 text-main", eval_str)
                 )
               }
@@ -1751,7 +1780,7 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
               class = "mb-2",
               shiny::div(
                 class = "d-flex justify-content-between align-items-center mb-1",
-                shiny::tags$small(class = "text-secondary fs-8 fw-bold text-uppercase", "Confidence Score"),
+                shiny::tags$small(class = "text-secondary fs-8 d-flex align-items-center fw-bold text-uppercase", "Confidence Score", metric_info_icon(conf_tip)),
                 shiny::tags$span(class = "font-monospace fw-bold fs-7 text-main", conf_pct)
               ),
               shiny::div(
@@ -1858,7 +1887,8 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
                     (nrow(pharokka_row) == 0 && nrow(genbank_row) > 0 && !is.na(genbank_row$is_primary[1]) && genbank_row$is_primary[1] == 1)
       pk_metrics <- render_tool_metrics(
         if (nrow(pharokka_row) > 0) pharokka_row else genbank_row,
-        if (nrow(pharokka_row) > 0) get_tool_notes("pharokka") else get_tool_notes("genbank")
+        if (nrow(pharokka_row) > 0) get_tool_notes("pharokka") else get_tool_notes("genbank"),
+        tool_key = if (nrow(pharokka_row) > 0) "pharokka" else "genbank"
       )
       pk_tool_key <- if (nrow(pharokka_row) > 0) "pharokka" else if (nrow(genbank_row) > 0) "genbank" else NULL
       pk_btn_id <- if (!is.null(pk_tool_key)) paste0("btn_set_primary_", pk_tool_key) else NULL
@@ -1869,7 +1899,7 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
       phold_cat  <- if (nrow(phold_row) > 0) phold_row$phrog_category[1] else NULL
       phold_source <- if (nrow(phold_row) > 0) "Phold (Foldseek / ProstT5)" else "Phold (No prediction)"
       phold_primary <- nrow(phold_row) > 0 && !is.na(phold_row$is_primary[1]) && phold_row$is_primary[1] == 1
-      phold_metrics <- render_tool_metrics(phold_row, get_tool_notes("phold"))
+      phold_metrics <- render_tool_metrics(phold_row, get_tool_notes("phold"), tool_key = "phold")
       col_phold <- render_tool_block("Structure", "badge-soft-info", phold_source, phold_prod, phold_id, phold_cat, phold_metrics, is_primary = phold_primary, switch_btn_id = if (nrow(phold_row) > 0) "btn_set_primary_phold" else NULL)
 
       phyn_prod <- if (nrow(phynteny_row) > 0) phynteny_row$product[1] else NULL
@@ -1877,7 +1907,7 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
       phyn_cat  <- if (nrow(phynteny_row) > 0) phynteny_row$phrog_category[1] else NULL
       phyn_source <- if (nrow(phynteny_row) > 0) "Phynteny (Syntenic Transformer)" else "Phynteny (No prediction)"
       phyn_primary <- nrow(phynteny_row) > 0 && !is.na(phynteny_row$is_primary[1]) && phynteny_row$is_primary[1] == 1
-      phyn_metrics <- render_tool_metrics(phynteny_row, get_tool_notes("phynteny"))
+      phyn_metrics <- render_tool_metrics(phynteny_row, get_tool_notes("phynteny"), tool_key = "phynteny")
       col_phynteny <- render_tool_block("Synteny", "badge-soft-success", phyn_source, phyn_prod, phyn_id, phyn_cat, phyn_metrics, is_primary = phyn_primary, switch_btn_id = if (nrow(phynteny_row) > 0) "btn_set_primary_phynteny" else NULL)
 
       phrog_choices <- if (exists("get_phrog_color_map", mode = "function")) {
@@ -3646,10 +3676,26 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
             shiny::tags$tr(
               shiny::tags$th("Accession"),
               shiny::tags$th("Description / Hit Product"),
-              shiny::tags$th(class = "text-center", "% Identity"),
-              shiny::tags$th(class = "text-center", "% Coverage"),
-              shiny::tags$th(class = "text-center", "E-value"),
-              shiny::tags$th(class = "text-center", "Bitscore"),
+              shiny::tags$th(
+                class = "text-center",
+                "% Identity",
+                bslib::tooltip(shiny::tags$span(class = "text-muted ms-1", style = "cursor: help;", shiny::icon("info-circle")), "Exact residue/base matches across the aligned region (Hsp_identity / Hsp_align-len * 100).")
+              ),
+              shiny::tags$th(
+                class = "text-center",
+                "% Coverage",
+                bslib::tooltip(shiny::tags$span(class = "text-muted ms-1", style = "cursor: help;", shiny::icon("info-circle")), "Percentage of the query gene/protein length covered by the BLAST alignment ((query-to - query-from + 1) / query_len * 100).")
+              ),
+              shiny::tags$th(
+                class = "text-center",
+                "E-value",
+                bslib::tooltip(shiny::tags$span(class = "text-muted ms-1", style = "cursor: help;", shiny::icon("info-circle")), "Expected number of hits with this bitscore or better occurring by chance in the selected NCBI database. Lower (e.g. < 1e-10) is stronger.")
+              ),
+              shiny::tags$th(
+                class = "text-center",
+                "Bitscore",
+                bslib::tooltip(shiny::tags$span(class = "text-muted ms-1", style = "cursor: help;", shiny::icon("info-circle")), "Normalized BLAST alignment score in bits (S' = (lambda*S - ln K) / ln 2), independent of NCBI database size; higher is stronger.")
+              ),
               shiny::tags$th(class = "text-end", "Action")
             )
           ),

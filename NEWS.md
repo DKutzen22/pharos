@@ -1,3 +1,7 @@
+# pharos 1.4.1
+
+* **Per-Tool Metric Info Tooltips:** Added `bslib::tooltip()` info icons to **Bitscore**, **E-value**, and **Confidence Score** in the **Annotation Consensus** cards (Pharokka, Phold, Phynteny) and to **% Identity**, **% Coverage**, **E-value**, and **Bitscore** in the **NCBI BLAST** results table.
+
 # pharos 1.4.0
 
 * **macOS Installer & Detached Auto-Shutdown:** Hardened `scripts/install_pharos.sh` to reject `sudo` on macOS, discover Homebrew/CRAN `R.framework` `PATH`s, stream install logs via `tee`, build a signed `osacompile` `Pharos.app` launcher with `Pharos.icns` that exits immediately to avoid Finder locks, verify Pharos on the pinned port, ensure a writable working directory for `shiny.gosling` (`.gosling`), and add tab-bound `auto_shutdown` in `run_pharos_app()` / `inst/app/server.R`.
