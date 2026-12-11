@@ -514,7 +514,8 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
     # Active Pipeline Job State
     active_job <- shiny::reactiveVal(NULL)
     live_log_text <- shiny::reactiveVal("Waiting for pipeline trigger...")
-    db_install_job <- shiny::reactiveVal(NULL)
+    db_install_job <- shiny::reactiveVal(tryCatch(discover_active_db_install(), error = function(e) NULL))
+    db_install_log_tick <- shiny::reactiveVal(0L)
     db_check_trigger <- shiny::reactiveVal(0)
 
     # Load initial config settings into inputs
@@ -794,21 +795,70 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
     # Reference Database Status Banner & Async Download
     output$phantom_db_banner <- shiny::renderUI({
       db_check_trigger()
+      db_install_log_tick()
       selected_backend <- if (!is.null(input$pipeline_backend)) input$pipeline_backend else "auto"
       if (!selected_backend %in% c("auto", "local")) return(NULL)
 
       install_job <- db_install_job()
       if (!is.null(install_job) && identical(install_job$status, "running")) {
+        log_tail <- if (!is.null(install_job$log_file) && file.exists(install_job$log_file)) {
+          lines <- tryCatch(readLines(install_job$log_file, warn = FALSE), error = function(e) character(0))
+          if (length(lines) > 0) paste(utils::tail(lines, 6), collapse = "\n") else "Waiting for installer output..."
+        } else {
+          "Waiting for installer output..."
+        }
         return(shiny::div(
-          class = "alert alert-info d-flex align-items-center justify-content-between gap-3 mt-3 mb-0",
+          class = "alert alert-info mt-3 mb-0",
           shiny::div(
-            class = "d-flex align-items-center gap-2",
-            shiny::tags$span(class = "spinner-border spinner-border-sm"),
-            shiny::tags$span(
-              shiny::tags$strong("Downloading PHANTOM reference databases... "),
-              sprintf("Running in background (log: %s).", basename(install_job$log_file))
+            class = "d-flex align-items-center justify-content-between gap-3 flex-wrap",
+            shiny::div(
+              class = "d-flex align-items-center gap-2",
+              shiny::tags$span(class = "spinner-border spinner-border-sm"),
+              shiny::tags$span(
+                shiny::tags$strong("Downloading PHANTOM reference databases... "),
+                sprintf("PID %s | Log: %s", as.character(install_job$pid), install_job$log_file)
+              )
             )
+          ),
+          shiny::tags$pre(
+            class = "mt-2 mb-0 p-2 bg-white border rounded fs-8 text-dark",
+            style = "max-height: 120px; overflow-y: auto; white-space: pre-wrap;",
+            log_tail
           )
+        ))
+      }
+
+      if (!is.null(install_job) && identical(install_job$status, "failed")) {
+        return(shiny::div(
+          class = "alert alert-danger mt-3 mb-0",
+          shiny::div(
+            class = "d-flex align-items-center justify-content-between gap-3 flex-wrap",
+            shiny::div(
+              shiny::tags$strong("Database download failed: "),
+              install_job$error_msg
+            ),
+            shiny::div(
+              class = "d-flex align-items-center gap-2",
+              shiny::actionButton(
+                session$ns("btn_install_phantom_dbs"),
+                "Retry Download",
+                class = "btn-danger btn-sm",
+                icon = shiny::icon("redo")
+              ),
+              shiny::actionButton(
+                session$ns("btn_dismiss_db_install_err"),
+                "Dismiss",
+                class = "btn-outline-secondary btn-sm"
+              )
+            )
+          ),
+          if (!is.null(install_job$log_tail) && nzchar(install_job$log_tail)) {
+            shiny::tags$pre(
+              class = "mt-2 mb-0 p-2 bg-white border rounded fs-8 text-dark",
+              style = "max-height: 120px; overflow-y: auto; white-space: pre-wrap;",
+              install_job$log_tail
+            )
+          }
         ))
       }
 
@@ -859,6 +909,11 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
       }
     }, ignoreInit = TRUE)
 
+    shiny::observeEvent(input$btn_dismiss_db_install_err, {
+      db_install_job(NULL)
+      db_check_trigger(db_check_trigger() + 1)
+    }, ignoreInit = TRUE)
+
     shiny::observe({
       install_job <- db_install_job()
       if (is.null(install_job) || !identical(install_job$status, "running")) return()
@@ -869,9 +924,18 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
 
       proc <- cur$process
       alive <- if (inherits(proc, "process")) proc$is_alive() else is_pid_alive(cur$pid)
-      if (isTRUE(alive)) return()
+      if (isTRUE(alive)) {
+        db_install_log_tick(shiny::isolate(db_install_log_tick()) + 1L)
+        return()
+      }
 
-      exit_status <- if (inherits(proc, "process")) proc$get_exit_status() else 0L
+      if (!is.null(cur$state_file) && file.exists(cur$state_file)) {
+        unlink(cur$state_file)
+      }
+
+      # Check exit status: if process object is absent (re-attached), check check_phantom_databases()
+      db_ok <- tryCatch(isTRUE(check_phantom_databases(phantom_root = cur$phantom_root)$ready), error = function(e) FALSE)
+      exit_status <- if (inherits(proc, "process")) proc$get_exit_status() else if (db_ok) 0L else 1L
       if (!is.null(exit_status) && identical(as.integer(exit_status), 0L)) {
         cur$status <- "completed"
         db_install_job(NULL)
@@ -882,18 +946,23 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
         ))
         shiny::showNotification("PHANTOM reference databases installed!", type = "message", session = session)
       } else {
-        cur$status <- "failed"
-        db_install_job(NULL)
-        db_check_trigger(db_check_trigger() + 1)
-        tail_msg <- if (!is.null(cur$log_file) && file.exists(cur$log_file)) {
-          paste(utils::tail(readLines(cur$log_file, warn = FALSE), 5), collapse = " | ")
+        tail_lines <- if (!is.null(cur$log_file) && file.exists(cur$log_file)) {
+          utils::tail(readLines(cur$log_file, warn = FALSE), 10)
         } else {
-          "Check installation log for details."
+          character(0)
         }
-        status_msg(list(
-          type = "danger",
-          text = sprintf("PHANTOM database download failed (exit %s): %s", as.character(exit_status), tail_msg)
-        ))
+        tail_txt <- paste(tail_lines, collapse = "\n")
+        err_hint <- if (grepl("No rule to produce install", tail_txt, fixed = TRUE)) {
+          "Installed PHANTOM CLI is older than v1.1.0 and lacks 'phantom db install'. Update PHANTOM to v1.1.0+ first."
+        } else {
+          sprintf("Exited with status %s. See log: %s", as.character(exit_status), cur$log_file)
+        }
+        cur$status <- "failed"
+        cur$error_msg <- err_hint
+        cur$log_tail <- tail_txt
+        db_install_job(cur)
+        db_check_trigger(db_check_trigger() + 1)
+        status_msg(list(type = "danger", text = paste("PHANTOM database download failed:", err_hint)))
       }
     })
 

@@ -641,6 +641,34 @@ check_phantom_databases <- function(phantom_root = NULL, db_dir = NULL, db_versi
 #' @return A list handle with \code{process}, \code{pid}, \code{log_file},
 #'   \code{phantom_root}, \code{started_at}, and \code{status}.
 #' @export
+#' Discover an Active Background PHANTOM Database Install
+#'
+#' @return A job list if a background database install PID is still alive, or \code{NULL}.
+#' @export
+discover_active_db_install <- function() {
+  state_dir <- if (!identical(.Platform$OS.type, "windows")) {
+    file.path(Sys.getenv("HOME"), ".local", "share", "pharos")
+  } else {
+    tools::R_user_dir("pharos", which = "data")
+  }
+  state_file <- file.path(state_dir, "db_install_state.json")
+  if (!file.exists(state_file)) return(NULL)
+
+  meta <- tryCatch(jsonlite::fromJSON(state_file), error = function(e) NULL)
+  if (is.null(meta) || is.null(meta$pid) || is.na(meta$pid)) return(NULL)
+  if (!isTRUE(is_pid_alive(meta$pid))) return(NULL)
+
+  list(
+    process = NULL,
+    pid = as.integer(meta$pid),
+    log_file = meta$log_file,
+    state_file = state_file,
+    phantom_root = meta$phantom_root,
+    started_at = meta$started_at,
+    status = "running"
+  )
+}
+
 start_phantom_db_install <- function(phantom_root = NULL, log_file = NULL) {
   det <- detect_phantom_installation(phantom_root = phantom_root, backend = "local")
   if (!isTRUE(det$installed)) {
@@ -654,16 +682,31 @@ start_phantom_db_install <- function(phantom_root = NULL, log_file = NULL) {
   }
   proc_wd <- if (!is.null(phantom_root) && dir.exists(phantom_root)) phantom_root else getwd()
 
+  db_cfg <- resolve_phantom_database_config(phantom_root = phantom_root)
   cli_info <- resolve_local_phantom_cli(phantom_root = phantom_root, proc_wd = proc_wd)
   executable <- cli_info$executable
-  args <- c(cli_info$prefix_args, "db", "install")
+  args <- c(
+    cli_info$prefix_args,
+    "db", "install",
+    "--db-dir", db_cfg$db_dir,
+    "--db-version", db_cfg$db_version,
+    "--db-base-url", db_cfg$db_base_url
+  )
   exec_env <- build_phantom_exec_env(executable)
 
+  state_dir <- if (!identical(.Platform$OS.type, "windows")) {
+    file.path(Sys.getenv("HOME"), ".local", "share", "pharos")
+  } else {
+    tools::R_user_dir("pharos", which = "data")
+  }
+  if (!dir.exists(state_dir)) dir.create(state_dir, recursive = TRUE)
+
   if (is.null(log_file) || !nzchar(trimws(log_file))) {
-    log_file <- tempfile("phantom_db_install_", fileext = ".log")
+    log_file <- file.path(state_dir, "phantom_db_install.log")
   }
   log_parent <- dirname(log_file)
   if (!dir.exists(log_parent)) dir.create(log_parent, recursive = TRUE)
+  if (file.exists(log_file)) unlink(log_file)
 
   proc <- tryCatch({
     processx::process$new(
@@ -681,13 +724,24 @@ start_phantom_db_install <- function(phantom_root = NULL, log_file = NULL) {
   })
 
   pid_val <- tryCatch(as.integer(proc$get_pid()), error = function(e) NA_integer_)
+  state_file <- file.path(state_dir, "db_install_state.json")
+  started_val <- format(Sys.time(), "%Y-%m-%d %H:%M:%S")
+  tryCatch(
+    jsonlite::write_json(
+      list(pid = pid_val, log_file = log_file, phantom_root = phantom_root, started_at = started_val),
+      state_file,
+      auto_unbox = TRUE
+    ),
+    error = function(e) NULL
+  )
 
   list(
     process = proc,
     pid = pid_val,
     log_file = log_file,
+    state_file = state_file,
     phantom_root = phantom_root,
-    started_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
+    started_at = started_val,
     status = "running"
   )
 }
