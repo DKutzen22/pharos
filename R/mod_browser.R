@@ -242,7 +242,8 @@ mod_browser_ui <- function(id) {
               shiny::div(
                 class = "d-flex align-items-center gap-2 flex-wrap",
                 shiny::div(
-                  style = "width: 195px;",
+                  class = "d-inline-block",
+                  style = "width: auto; min-width: 225px;",
                   shiny::selectInput(
                     ns("triage_filter"),
                     label = NULL,
@@ -255,7 +256,8 @@ mod_browser_ui <- function(id) {
                       "Triage: Hypothetical" = "hypothetical"
                     ),
                     selected = "all",
-                    width = "195px"
+                    selectize = FALSE,
+                    width = "auto"
                   )
                 ),
                 shiny::actionButton(
