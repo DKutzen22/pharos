@@ -1307,11 +1307,24 @@ poll_phantom_job <- function(job_handle) {
     if (!is_alive) {
       manifest_f <- if (!is.null(job_handle$manifest_file)) job_handle$manifest_file else file.path(job_handle$run_dir, "pharos_manifest.json")
       if (file.exists(manifest_f)) {
-        exit_status <- 0L
+        m_data <- tryCatch(jsonlite::fromJSON(manifest_f, simplifyVector = TRUE), error = function(e) NULL)
+        m_status <- if (is.list(m_data) && !is.null(m_data$pipeline_status)) tolower(as.character(m_data$pipeline_status[1])) else "completed"
+        exit_status <- if (identical(m_status, "failed")) 1L else 0L
       } else {
-        # Check if pharokka/phold outputs exist as completion signal
-        pharokka_tsv <- list.files(job_handle$run_dir, pattern = "pharokka.*\\.tsv$", recursive = TRUE)
-        exit_status <- if (length(pharokka_tsv) > 0) 0L else 1L
+        # Without pharos_manifest.json, only mark completed if logs show clean Snakemake completion without errors
+        exec_log <- if (!is.null(job_handle$log_file) && file.exists(job_handle$log_file)) {
+          job_handle$log_file
+        } else {
+          file.path(job_handle$run_dir, "phantom_execution.log")
+        }
+        log_lines <- if (file.exists(exec_log)) {
+          tryCatch(readLines(exec_log, warn = FALSE), error = function(e) character(0))
+        } else {
+          character(0)
+        }
+        has_error <- any(grepl("WorkflowError|Exiting because a job execution failed|\\[ERROR\\]", log_lines))
+        has_done <- any(grepl("\\(100%\\) done|Nothing to be done", log_lines))
+        exit_status <- if (!has_error && has_done) 0L else 1L
       }
     }
   } else {

@@ -579,6 +579,7 @@ ingest_phantom_dir <- function(run_dir) {
         pk_bit <- if ("bitscore" %in% colnames(clean_p)) suppressWarnings(as.numeric(clean_p$bitscore)) else rep(NA_real_, nrow(clean_p))
 
         annot_df <- data.frame(
+          phage_id = iso_name,
           locus_tag = clean_p$locus_tag,
           tool_source = "pharokka",
           product = products,
@@ -670,6 +671,7 @@ ingest_phantom_dir <- function(run_dir) {
           }
 
           annot_ph <- data.frame(
+            phage_id = iso_name,
             locus_tag = clean_ph$locus_tag,
             tool_source = "phold",
             product = if ("product" %in% colnames(clean_ph)) clean_ph$product else "hypothetical protein",
@@ -784,6 +786,7 @@ ingest_phantom_dir <- function(run_dir) {
           )
 
           annot_py <- data.frame(
+            phage_id = iso_name,
             locus_tag = clean_py$locus_tag,
             tool_source = "phynteny",
             product = products,
@@ -1024,7 +1027,12 @@ assign_primary_annotations <- function(annotations_df) {
   annotations_df$is_primary <- 0L
   hypo_re <- "hypothetical|unknown|uncharacterized"
 
-  idx_by_locus <- split(seq_len(nrow(annotations_df)), annotations_df$locus_tag)
+  split_key <- if ("phage_id" %in% colnames(annotations_df)) {
+    paste(annotations_df$phage_id, annotations_df$locus_tag, sep = "::")
+  } else {
+    annotations_df$locus_tag
+  }
+  idx_by_locus <- split(seq_len(nrow(annotations_df)), split_key)
   for (idxs in idx_by_locus) {
     sub <- annotations_df[idxs, , drop = FALSE]
     tools <- sub$tool_source

@@ -28,7 +28,7 @@ db_insert_phage_transaction <- function(pool,
                                         phantom_run_df = NULL,
                                         gene_predictions_df = NULL,
                                         cds_evidence_df = NULL) {
-  stopifnot(!is.null(phage_df), nrow(phage_df) > 0)
+  stopifnot(!is.null(phage_df), nrow(phage_df) == 1L)
 
   pool::poolWithTransaction(pool, function(con) {
     if (!is.null(phantom_run_df) && nrow(phantom_run_df) > 0) {
@@ -56,6 +56,7 @@ db_insert_phage_transaction <- function(pool,
           }
         }
         annotations_df$locus_tag <- NULL
+        annotations_df$phage_id <- NULL
         annotations_df <- annotations_df[!is.na(annotations_df$feature_id), ]
         if (nrow(annotations_df) > 0) {
           DBI::dbAppendTable(con, "annotations", annotations_df)
@@ -242,9 +243,10 @@ query_features_multi <- function(pool, phage_ids) {
 #'
 #' @param pool Database pool or connection.
 #' @param locus_tag Feature locus tag identifier.
+#' @param phage_id Optional phage identifier to disambiguate shared locus tags.
 #' @return A data.frame of annotations ordered by is_primary DESC, tool_source ASC.
 #' @export
-query_annotations_by_locus <- function(pool, locus_tag) {
+query_annotations_by_locus <- function(pool, locus_tag, phage_id = NULL) {
   if (is.null(locus_tag) || !nzchar(trimws(locus_tag))) {
     return(data.frame())
   }
@@ -262,9 +264,14 @@ query_annotations_by_locus <- function(pool, locus_tag) {
     JOIN features f ON a.feature_id = f.feature_id
     LEFT JOIN phrog_categories c ON a.phrog_category = c.category_name
     WHERE f.locus_tag = ?
-    ORDER BY a.is_primary DESC, a.annotation_id ASC
   "
-  DBI::dbGetQuery(pool, sql, params = list(trimws(locus_tag)))
+  params <- list(trimws(locus_tag))
+  if (!is.null(phage_id) && !is.na(phage_id) && nzchar(trimws(as.character(phage_id[1])))) {
+    sql <- paste0(sql, " AND f.phage_id = ?")
+    params <- c(params, list(trimws(as.character(phage_id[1]))))
+  }
+  sql <- paste0(sql, " ORDER BY a.is_primary DESC, a.annotation_id ASC")
+  DBI::dbGetQuery(pool, sql, params = params)
 }
 
 #' Query Co-localized Safety Flags for a Phage Locus Tag
@@ -798,6 +805,8 @@ db_merge_phantom_phage <- function(pool, parsed_bundle, target_phage_id = NULL) 
     if (!is.null(gct) && nrow(gct) > 0 && "phage_id" %in% colnames(gct)) gct$phage_id <- p_id
     gpred <- parsed_bundle$gene_predictions
     if (!is.null(gpred) && nrow(gpred) > 0 && "phage_id" %in% colnames(gpred)) gpred$phage_id <- p_id
+    ev <- parsed_bundle$cds_evidence
+    if (!is.null(ev) && nrow(ev) > 0 && "genome_id" %in% colnames(ev)) ev$genome_id <- p_id
 
     return(db_insert_phage_transaction(
       pool = pool,
@@ -807,7 +816,8 @@ db_merge_phantom_phage <- function(pool, parsed_bundle, target_phage_id = NULL) 
       safety_flags_df = sflags,
       gc_tracks_df = gct,
       phantom_run_df = parsed_bundle$phantom_run,
-      gene_predictions_df = gpred
+      gene_predictions_df = gpred,
+      cds_evidence_df = ev
     ))
   }
 

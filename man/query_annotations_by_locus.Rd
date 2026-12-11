@@ -4,12 +4,14 @@
 \alias{query_annotations_by_locus}
 \title{Query All Functional Annotations for a Given Locus Tag}
 \usage{
-query_annotations_by_locus(pool, locus_tag)
+query_annotations_by_locus(pool, locus_tag, phage_id = NULL)
 }
 \arguments{
 \item{pool}{Database pool or connection.}
 
 \item{locus_tag}{Feature locus tag identifier.}
+
+\item{phage_id}{Optional phage identifier to disambiguate shared locus tags.}
 }
 \value{
 A data.frame of annotations ordered by is_primary DESC, tool_source ASC.

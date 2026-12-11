@@ -1385,11 +1385,18 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
             p_sub <- parsed$phages[i, , drop = FALSE]
             f_sub <- if (nrow(parsed$features) > 0) parsed$features[parsed$features$phage_id == pid, , drop = FALSE] else data.frame()
             a_sub <- if (nrow(parsed$annotations) > 0 && nrow(f_sub) > 0) {
-              parsed$annotations[parsed$annotations$locus_tag %in% f_sub$locus_tag, , drop = FALSE]
+              if ("phage_id" %in% colnames(parsed$annotations)) {
+                parsed$annotations[parsed$annotations$phage_id == pid & parsed$annotations$locus_tag %in% f_sub$locus_tag, , drop = FALSE]
+              } else {
+                parsed$annotations[parsed$annotations$locus_tag %in% f_sub$locus_tag, , drop = FALSE]
+              }
             } else data.frame()
             s_sub <- if (nrow(parsed$safety_flags) > 0) parsed$safety_flags[parsed$safety_flags$phage_id == pid, , drop = FALSE] else data.frame()
             g_sub <- if (nrow(parsed$gc_tracks) > 0) parsed$gc_tracks[parsed$gc_tracks$phage_id == pid, , drop = FALSE] else data.frame()
             gp_sub <- if (nrow(parsed$gene_predictions) > 0) parsed$gene_predictions[parsed$gene_predictions$phage_id == pid, , drop = FALSE] else data.frame()
+            ev_sub <- if (!is.null(parsed$cds_evidence) && nrow(parsed$cds_evidence) > 0 && "genome_id" %in% colnames(parsed$cds_evidence)) {
+              parsed$cds_evidence[parsed$cds_evidence$genome_id == pid, , drop = FALSE]
+            } else data.frame()
 
             sub_bundle <- list(
               phantom_run = if (i == 1L) parsed$phantom_run else data.frame(),
@@ -1398,7 +1405,8 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
               annotations = a_sub,
               safety_flags = s_sub,
               gc_tracks = g_sub,
-              gene_predictions = gp_sub
+              gene_predictions = gp_sub,
+              cds_evidence = ev_sub
             )
             db_merge_phantom_phage(pool, sub_bundle, target_phage_id = pid)
           }
