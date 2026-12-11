@@ -36,7 +36,7 @@ testthat::test_that("insert_custom_gene allows origin-spanning coordinates on ci
   pool <- get_db_pool(db_path = tmp_db)
   on.exit(pool::poolClose(pool), add = TRUE)
 
-  gseq <- paste0(paste(rep("C", 94), collapse = ""), "ATGAAA", "TTTTAA")
+  gseq <- paste0("TTTTAA", paste(rep("C", 94), collapse = ""), "ATGAAA")
   DBI::dbExecute(
     pool,
     "INSERT INTO phages (phage_id, accession, length_bp, gc_content, topology, genome_seq, source_type)
@@ -44,7 +44,7 @@ testthat::test_that("insert_custom_gene allows origin-spanning coordinates on ci
     params = list(nchar(gseq), gseq)
   )
 
-  fid <- insert_custom_gene(pool, "P_CIRC", "P_CIRC_wrap", start_pos = 94L, end_pos = 109L, strand = 1L)
+  fid <- insert_custom_gene(pool, "P_CIRC", "P_CIRC_wrap", start_pos = 100L, end_pos = 112L, strand = 1L)
   row <- DBI::dbGetQuery(pool, "SELECT start_pos, end_pos, nt_seq, aa_seq FROM features WHERE feature_id = ?", params = list(fid))
   testthat::expect_equal(row$nt_seq[1], "ATGAAATTTTAA")
   testthat::expect_equal(row$aa_seq[1], "MKF*")
