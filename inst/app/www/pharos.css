@@ -580,15 +580,39 @@ select option:hover {
   gap: 6px !important;
 }
 
-.btn-primary {
+.btn-primary,
+.btn-primary:hover,
+.btn-primary:focus,
+.btn-primary:active,
+.btn-primary.active,
+.btn-primary:disabled,
+.btn-primary.disabled,
+a.btn-primary {
   background-color: var(--accent-primary) !important;
   border-color: var(--accent-primary) !important;
   color: #ffffff !important;
 }
 
-.btn-primary:hover {
+.btn-primary:hover,
+.btn-primary:focus,
+.btn-primary:active,
+.btn-primary.active {
   background-color: var(--accent-primary-hover) !important;
   border-color: var(--accent-primary-hover) !important;
+  color: #ffffff !important;
+}
+
+.btn-primary *,
+.btn-info,
+.btn-info:hover,
+.btn-info:focus,
+.btn-info:active,
+.btn-info *,
+.btn-outline-primary:hover,
+.btn-outline-primary:hover *,
+.btn-outline-primary:focus,
+.btn-outline-primary:active {
+  color: #ffffff !important;
 }
 
 .btn-outline-secondary {

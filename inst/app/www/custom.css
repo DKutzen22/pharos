@@ -400,17 +400,41 @@ bslib-layout-columns,
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25) !important;
 }
 
-.btn-primary {
+.btn-primary,
+.btn-primary:hover,
+.btn-primary:focus,
+.btn-primary:active,
+.btn-primary.active,
+.btn-primary:disabled,
+.btn-primary.disabled,
+a.btn-primary {
   background-color: var(--primary) !important;
   border-color: var(--primary) !important;
   color: #ffffff !important;
   box-shadow: var(--shadow-xs);
 }
 
-.btn-primary:hover {
+.btn-primary:hover,
+.btn-primary:focus,
+.btn-primary:active,
+.btn-primary.active {
   background-color: var(--primary-hover) !important;
   border-color: var(--primary-hover) !important;
+  color: #ffffff !important;
   box-shadow: var(--shadow-sm);
+}
+
+.btn-primary *,
+.btn-info,
+.btn-info:hover,
+.btn-info:focus,
+.btn-info:active,
+.btn-info *,
+.btn-outline-primary:hover,
+.btn-outline-primary:hover *,
+.btn-outline-primary:focus,
+.btn-outline-primary:active {
+  color: #ffffff !important;
 }
 
 .btn-outline-primary {
