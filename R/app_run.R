@@ -8,11 +8,21 @@
 #' @param host Network IP to bind (default: '127.0.0.1').
 #' @param port Network port (default: 3838).
 #' @param launch.browser Whether to open browser automatically (default: interactive()).
+#' @param auto_shutdown Logical; if \code{TRUE}, shuts down the Shiny server
+#'   automatically if no browser connects within 30 seconds of startup, or 5 seconds
+#'   after the last browser tab closes (default: \code{FALSE}).
 #' @export
 run_pharos_app <- function(db_path = NULL,
                            host = "127.0.0.1",
                            port = 3838,
-                           launch.browser = interactive()) {
+                           launch.browser = interactive(),
+                           auto_shutdown = FALSE) {
+  port <- suppressWarnings(as.integer(port)[1])
+  if (is.na(port) || port <= 0L) {
+    port <- 3838L
+  }
+  auto_shutdown <- isTRUE(auto_shutdown) &&
+    !identical(Sys.getenv("PHAROS_NO_AUTO_STOP", unset = ""), "1")
   # Check if running from a local package development directory
   pkg_root <- tryCatch(here::here(), error = function(e) ".")
   if (file.exists(file.path(pkg_root, "DESCRIPTION")) &&
@@ -46,6 +56,10 @@ run_pharos_app <- function(db_path = NULL,
     }
     return(invisible(NULL))
   }
+
+  old_auto_opt <- shiny::getShinyOption("pharos_auto_shutdown")
+  shiny::shinyOptions(pharos_auto_shutdown = auto_shutdown)
+  on.exit(shiny::shinyOptions(pharos_auto_shutdown = old_auto_opt), add = TRUE)
 
   tryCatch(
     shiny::runApp(

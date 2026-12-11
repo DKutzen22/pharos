@@ -8,7 +8,8 @@ run_pharos_app(
   db_path = NULL,
   host = "127.0.0.1",
   port = 3838,
-  launch.browser = interactive()
+  launch.browser = interactive(),
+  auto_shutdown = FALSE
 )
 }
 \arguments{
@@ -20,6 +21,10 @@ or defaults to \code{inst/extdata/pharos.sqlite}.}
 \item{port}{Network port (default: 3838).}
 
 \item{launch.browser}{Whether to open browser automatically (default: interactive()).}
+
+\item{auto_shutdown}{Logical; if \code{TRUE}, shuts down the Shiny server
+automatically if no browser connects within 30 seconds of startup, or 5 seconds
+after the last browser tab closes (default: \code{FALSE}).}
 }
 \description{
 Launches the interactive Pharos phage browser and visualization hub dashboard.

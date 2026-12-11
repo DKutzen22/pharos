@@ -2,10 +2,26 @@
 # Coordinates module servers, database connection lifecycle, and two-way URL bookmarking
 
 .pharos_session_state <- new.env(parent = emptyenv())
-.pharos_session_state$active_count <- 0L
+.pharos_session_state$active_sessions <- 0L
+.pharos_session_state$ever_connected <- FALSE
+
+.pharos_auto_shutdown_enabled <- function() {
+  isTRUE(shiny::getShinyOption("pharos_auto_shutdown", default = FALSE)) &&
+    !identical(Sys.getenv("PHAROS_NO_AUTO_STOP", unset = ""), "1")
+}
+
+# Startup failsafe: if auto_shutdown is enabled and no browser connects within 30s, stop the server
+if (.pharos_auto_shutdown_enabled()) {
+  later::later(function() {
+    if (!isTRUE(.pharos_session_state$ever_connected)) {
+      tryCatch(shiny::stopApp(), error = function(e) NULL)
+    }
+  }, delay = 30)
+}
 
 server <- function(input, output, session) {
-  .pharos_session_state$active_count <- .pharos_session_state$active_count + 1L
+  .pharos_session_state$active_sessions <- .pharos_session_state$active_sessions + 1L
+  .pharos_session_state$ever_connected <- TRUE
 
   # Share root session so child modules can invoke bslib::nav_select on the root navbar
   session$userData$root_session <- session
@@ -13,10 +29,13 @@ server <- function(input, output, session) {
   # Initialize pooled SQLite connection with WAL mode
   pool <- get_db_pool()
 
-  # Clean up database pool on session termination
+  # Clean up database pool and background workers on server stop
   shiny::onStop(function() {
     if (!is.null(pool)) {
-      pool::poolClose(pool)
+      tryCatch(pool::poolClose(pool), error = function(e) NULL)
+    }
+    if (requireNamespace("mirai", quietly = TRUE)) {
+      tryCatch(mirai::daemons(0), error = function(e) NULL)
     }
   })
 
@@ -257,13 +276,13 @@ server <- function(input, output, session) {
   })
 
   session$onSessionEnded(function() {
-    .pharos_session_state$active_count <- max(0L, .pharos_session_state$active_count - 1L)
-    if (Sys.getenv("PHAROS_NO_AUTO_STOP", unset = "") != "1" && requireNamespace("later", quietly = TRUE)) {
+    .pharos_session_state$active_sessions <- max(0L, .pharos_session_state$active_sessions - 1L)
+    if (.pharos_auto_shutdown_enabled() && .pharos_session_state$active_sessions == 0L) {
       later::later(function() {
-        if (.pharos_session_state$active_count <= 0L) {
+        if (.pharos_session_state$active_sessions <= 0L) {
           tryCatch(shiny::stopApp(), error = function(e) NULL)
         }
-      }, delay = 10)
+      }, delay = 5)
     }
   })
 }
