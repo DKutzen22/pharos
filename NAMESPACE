@@ -139,6 +139,7 @@ importFrom(httr,
   content,
   user_agent
 )
+importFrom(later,later)
 importFrom(pool,
   dbPool,
   poolWithTransaction

@@ -10,7 +10,8 @@ build_gosling_feature_micro_track(
   alt_starts_df = NULL,
   genome_length = 50000L,
   flank_bp = 500L,
-  component_id = "inspector_gosling_micro"
+  component_id = "inspector_gosling_micro",
+  width = 1000L
 )
 }
 \arguments{
@@ -28,6 +29,8 @@ build_gosling_feature_micro_track(
 \item{flank_bp}{Flanking window around the feature in base pairs (default 500L).}
 
 \item{component_id}{HTML identifier for the Gosling component.}
+
+\item{width}{Integer track width in pixels (default \code{1000L}).}
 }
 \value{
 A shiny.gosling component object ready for renderGosling(), or NULL if

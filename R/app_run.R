@@ -11,6 +11,7 @@
 #' @param auto_shutdown Logical; if \code{TRUE}, shuts down the Shiny server
 #'   automatically if no browser connects within 30 seconds of startup, or 5 seconds
 #'   after the last browser tab closes (default: \code{FALSE}).
+#' @importFrom later later
 #' @export
 run_pharos_app <- function(db_path = NULL,
                            host = "127.0.0.1",

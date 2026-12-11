@@ -476,7 +476,7 @@ mod_genome_viz_server <- function(id, pool, selected_phage_id, selected_locus_ta
       if (is.null(gms_df) || nrow(gms_df) == 0) {
         return(NULL)
       }
-      shiny::checkboxInput(ns("show_genemarks"), "GeneMarkS Predictions", value = TRUE)
+      shiny::checkboxInput(session$ns("show_genemarks"), "GeneMarkS Predictions", value = TRUE)
     })
 
     # 1. Gosling.js Multi-Track Interactive Visualization

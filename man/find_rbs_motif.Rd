@@ -4,7 +4,7 @@
 \alias{find_rbs_motif}
 \title{Scan an Upstream Sequence Window for Shine-Dalgarno RBS Motifs}
 \usage{
-find_rbs_motif(upstream_seq, min_spacer = 3, max_spacer = 16)
+find_rbs_motif(upstream_seq, min_spacer = 3, max_spacer = 15, detect_non_sd = TRUE)
 }
 \arguments{
 \item{upstream_seq}{Nucleotide sequence upstream of the candidate start codon (5' -> 3').
@@ -13,6 +13,8 @@ The 3' end of this string immediately precedes the start codon.}
 \item{min_spacer}{Minimum spacer distance between RBS 3' end and start codon (default: 4 bp).}
 
 \item{max_spacer}{Maximum spacer distance between RBS 3' end and start codon (default: 15 bp).}
+
+\item{detect_non_sd}{Logical; whether to detect non-Shine-Dalgarno leaderless or A/U-rich motifs (default: TRUE).}
 }
 \value{
 A list with \code{motif}, \code{spacer}, \code{score}, and \code{quality}
