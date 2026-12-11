@@ -426,7 +426,7 @@ install_phantom_from_github <- function(repo = "DKutzen22/phantom",
     if (!nzchar(bash_exec)) bash_exec <- "/bin/bash"
     out <- suppressWarnings(system2(
       bash_exec,
-      c(shQuote(install_script), "--dir", shQuote(target_dir), "--skip-download"),
+      c(shQuote(install_script), "--dir", shQuote(target_dir), "--skip-download", "--skip-db-install"),
       stdout = TRUE,
       stderr = TRUE
     ))
@@ -463,6 +463,235 @@ install_phantom_from_github <- function(repo = "DKutzen22/phantom",
   )
 }
 
+#' Resolve PHANTOM Database Configuration
+#'
+#' @param phantom_root Optional PHANTOM repository root path.
+#' @param settings_override Optional settings override list (may contain \code{database}).
+#' @return Named list with \code{db_dir}, \code{db_version}, and \code{db_base_url}.
+resolve_phantom_database_config <- function(phantom_root = NULL, settings_override = NULL) {
+  cfg_path <- if (!is.null(phantom_root) && nzchar(trimws(phantom_root))) {
+    file.path(trimws(phantom_root), "workflow", "config.yaml")
+  } else {
+    NULL
+  }
+  phantom_cfg <- tryCatch(read_phantom_config(cfg_path), error = function(e) get_default_phantom_settings())
+  db_from_cfg <- if (is.list(phantom_cfg$database)) phantom_cfg$database else list()
+  db_from_override <- if (is.list(settings_override) && is.list(settings_override$database)) settings_override$database else list()
+
+  pick_db_val <- function(key, default_val) {
+    val <- db_from_override[[key]]
+    if (is.null(val) || !nzchar(trimws(as.character(val)[1]))) val <- db_from_cfg[[key]]
+    if (is.null(val) || !nzchar(trimws(as.character(val)[1]))) val <- default_val
+    trimws(as.character(val)[1])
+  }
+
+  list(
+    db_dir = pick_db_val("db_dir", "workflow/databases"),
+    db_version = pick_db_val("db_version", "v1.0.0"),
+    db_base_url = pick_db_val("db_base_url", "https://db.kutzen.org/phantom")
+  )
+}
+
+#' Build Enriched Environment for PHANTOM Subprocesses
+#'
+#' @param executable Optional executable path whose parent directory is prepended to PATH.
+#' @return Named character vector suitable for \code{processx::process$new(env = ...)}.
+build_phantom_exec_env <- function(executable = NULL) {
+  exec_env <- Sys.getenv()
+  exec_bin_dir <- if (!is.null(executable) && nzchar(executable)) dirname(executable) else character(0)
+  extra_bins <- c(
+    exec_bin_dir,
+    file.path(Sys.getenv("HOME"), ".local", "bin"),
+    Sys.glob(file.path(Sys.getenv("HOME"), c("miniforge3", "miniconda3", "mambaforge", "anaconda3", ".conda"), "envs", "*", "bin")),
+    file.path(Sys.getenv("HOME"), c("miniforge3", "miniconda3", "mambaforge", "anaconda3"), "bin"),
+    Sys.glob("/opt/homebrew/Caskroom/miniforge/base/envs/*/bin"),
+    "/opt/homebrew/Caskroom/miniforge/base/bin",
+    Sys.glob("/opt/homebrew/Caskroom/miniconda/base/envs/*/bin"),
+    "/opt/homebrew/Caskroom/miniconda/base/bin",
+    Sys.glob("/opt/anaconda3/envs/*/bin"),
+    "/opt/anaconda3/bin",
+    "/opt/homebrew/bin",
+    "/usr/local/bin"
+  )
+  extra_bins <- unique(extra_bins[dir.exists(extra_bins)])
+  if (length(extra_bins) > 0) {
+    cur_path <- exec_env[["PATH"]]
+    if (is.null(cur_path) || is.na(cur_path)) cur_path <- ""
+    exec_env[["PATH"]] <- paste(c(extra_bins, cur_path), collapse = .Platform$path.sep)
+  }
+  exec_env[["PYTHONUNBUFFERED"]] <- "1"
+  exec_env
+}
+
+#' Resolve Local PHANTOM CLI Executable or Python Fallback
+#'
+#' @param phantom_root Optional PHANTOM repository root path.
+#' @param proc_wd Working directory used for fallback module detection.
+#' @return List with \code{executable} and \code{prefix_args}.
+resolve_local_phantom_cli <- function(phantom_root = NULL, proc_wd = getwd()) {
+  cli_path <- Sys.which("phantom")
+  home_dir <- Sys.getenv("HOME")
+  conda_candidates <- c(
+    file.path(home_dir, ".local", "bin", "phantom"),
+    Sys.glob(file.path(home_dir, c("miniforge3", "miniconda3", "mambaforge", "anaconda3", ".conda"), "envs", c("phantom_env", "snakemake"), "bin", "phantom")),
+    Sys.glob(file.path(home_dir, "opt", c("miniforge3", "miniconda3", "anaconda3"), "envs", c("phantom_env", "snakemake"), "bin", "phantom")),
+    Sys.glob("/opt/homebrew/Caskroom/miniforge/base/envs/*/bin/phantom"),
+    Sys.glob("/opt/homebrew/Caskroom/miniconda/base/envs/*/bin/phantom"),
+    Sys.glob("/opt/miniforge3/envs/*/bin/phantom"),
+    Sys.glob("/opt/miniconda3/envs/*/bin/phantom"),
+    Sys.glob("/opt/anaconda3/envs/*/bin/phantom")
+  )
+  conda_phantom <- { hits <- conda_candidates[file.exists(conda_candidates)]; if (length(hits) > 0) hits[1] else "" }
+  win_conda_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniconda3", "envs", "snakemake", "Scripts", "phantom.exe")
+  win_miniforge_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniforge3", "envs", "snakemake", "Scripts", "phantom.exe")
+  win_venv_phantom <- if (!is.null(phantom_root) && nzchar(phantom_root)) file.path(phantom_root, ".venv", "Scripts", "phantom.exe") else ""
+  unix_venv_phantom <- if (!is.null(phantom_root) && nzchar(phantom_root)) file.path(phantom_root, ".venv", "bin", "phantom") else ""
+
+  if (nzchar(cli_path)) {
+    list(executable = cli_path, prefix_args = character(0))
+  } else if (nzchar(conda_phantom)) {
+    list(executable = conda_phantom, prefix_args = character(0))
+  } else if (nzchar(win_conda_phantom) && file.exists(win_conda_phantom)) {
+    list(executable = win_conda_phantom, prefix_args = character(0))
+  } else if (nzchar(win_miniforge_phantom) && file.exists(win_miniforge_phantom)) {
+    list(executable = win_miniforge_phantom, prefix_args = character(0))
+  } else if (nzchar(win_venv_phantom) && file.exists(win_venv_phantom)) {
+    list(executable = win_venv_phantom, prefix_args = character(0))
+  } else if (nzchar(unix_venv_phantom) && file.exists(unix_venv_phantom)) {
+    list(executable = unix_venv_phantom, prefix_args = character(0))
+  } else {
+    py_candidates <- c(
+      if (!is.null(phantom_root) && nzchar(phantom_root)) file.path(phantom_root, ".venv", "bin", "python") else character(0),
+      Sys.glob(file.path(home_dir, c("miniforge3", "miniconda3", "mambaforge", "anaconda3", ".conda"), "envs", c("phantom_env", "snakemake"), "bin", "python")),
+      Sys.glob(file.path(home_dir, "opt", c("miniforge3", "miniconda3", "anaconda3"), "envs", c("phantom_env", "snakemake"), "bin", "python")),
+      Sys.glob("/opt/homebrew/Caskroom/miniforge/base/envs/*/bin/python"),
+      Sys.glob("/opt/homebrew/Caskroom/miniconda/base/envs/*/bin/python"),
+      Sys.glob("/opt/miniforge3/envs/*/bin/python"),
+      Sys.glob("/opt/miniconda3/envs/*/bin/python"),
+      Sys.glob("/opt/anaconda3/envs/*/bin/python"),
+      Sys.which("python3"),
+      Sys.which("python")
+    )
+    py_hits <- py_candidates[nzchar(py_candidates) & file.exists(py_candidates)]
+    executable <- if (length(py_hits) > 0) py_hits[1] else "python3"
+    cli_mod <- if (file.exists(file.path(proc_wd, "UI", "cli.py"))) "UI.cli" else "phantom.UI.cli"
+    list(executable = executable, prefix_args = c("-m", cli_mod))
+  }
+}
+
+#' Check Whether PHANTOM Reference Databases Are Installed
+#'
+#' Resolves \code{db_dir} and \code{db_version} from \code{read_phantom_config()}
+#' (or \code{get_default_phantom_settings()}) when omitted, and verifies that
+#' \code{<db_dir>/<db_version>/\{pharokka,phold,phynteny\}} exist and are non-empty.
+#'
+#' @param phantom_root Optional PHANTOM repository root path.
+#' @param db_dir Optional database base directory override.
+#' @param db_version Optional database version subdirectory override (e.g. \code{"v1.0.0"}).
+#' @return A list with \code{ready} (logical), \code{db_path} (character), and
+#'   \code{missing} (character vector of missing tool database names).
+#' @export
+check_phantom_databases <- function(phantom_root = NULL, db_dir = NULL, db_version = NULL) {
+  resolved_root <- if (!is.null(phantom_root) && nzchar(trimws(phantom_root))) {
+    trimws(phantom_root)
+  } else {
+    det <- tryCatch(detect_phantom_installation(backend = "local"), error = function(e) NULL)
+    if (!is.null(det) && !is.null(det$phantom_root) && nzchar(det$phantom_root)) det$phantom_root else NULL
+  }
+
+  db_cfg <- resolve_phantom_database_config(phantom_root = resolved_root)
+  if (!is.null(db_dir) && nzchar(trimws(as.character(db_dir)[1]))) {
+    db_cfg$db_dir <- trimws(as.character(db_dir)[1])
+  }
+  if (!is.null(db_version) && nzchar(trimws(as.character(db_version)[1]))) {
+    db_cfg$db_version <- trimws(as.character(db_version)[1])
+  }
+
+  raw_dir <- db_cfg$db_dir
+  is_abs <- grepl("^(/|~|[A-Za-z]:[/\\\\])", raw_dir)
+  base_dir <- if (!is_abs && !is.null(resolved_root) && nzchar(resolved_root)) {
+    file.path(resolved_root, raw_dir)
+  } else {
+    path.expand(raw_dir)
+  }
+
+  db_path <- file.path(base_dir, db_cfg$db_version)
+  required_tools <- c("pharokka", "phold", "phynteny")
+  is_non_empty <- vapply(required_tools, function(tool) {
+    tool_dir <- file.path(db_path, tool)
+    dir.exists(tool_dir) && length(list.files(tool_dir, all.files = TRUE, no.. = TRUE)) > 0L
+  }, logical(1))
+
+  missing <- required_tools[!is_non_empty]
+  list(
+    ready = length(missing) == 0L,
+    db_path = db_path,
+    missing = unname(missing)
+  )
+}
+
+#' Asynchronously Download and Install PHANTOM Reference Databases
+#'
+#' Spawns \code{phantom db install} in a detached \code{processx} subprocess
+#' with an enriched \code{PATH} so Shiny remains responsive during multi-GB
+#' database downloads.
+#'
+#' @param phantom_root Optional PHANTOM repository root path.
+#' @param log_file Optional path to write installation stdout/stderr logs.
+#' @return A list handle with \code{process}, \code{pid}, \code{log_file},
+#'   \code{phantom_root}, \code{started_at}, and \code{status}.
+#' @export
+start_phantom_db_install <- function(phantom_root = NULL, log_file = NULL) {
+  det <- detect_phantom_installation(phantom_root = phantom_root, backend = "local")
+  if (!isTRUE(det$installed)) {
+    stop(structure(
+      list(message = det$reason, backend = "local"),
+      class = c("phantom_not_installed", "error", "condition")
+    ))
+  }
+  if (is.null(phantom_root) || !nzchar(trimws(phantom_root))) {
+    phantom_root <- det$phantom_root
+  }
+  proc_wd <- if (!is.null(phantom_root) && dir.exists(phantom_root)) phantom_root else getwd()
+
+  cli_info <- resolve_local_phantom_cli(phantom_root = phantom_root, proc_wd = proc_wd)
+  executable <- cli_info$executable
+  args <- c(cli_info$prefix_args, "db", "install")
+  exec_env <- build_phantom_exec_env(executable)
+
+  if (is.null(log_file) || !nzchar(trimws(log_file))) {
+    log_file <- tempfile("phantom_db_install_", fileext = ".log")
+  }
+  log_parent <- dirname(log_file)
+  if (!dir.exists(log_parent)) dir.create(log_parent, recursive = TRUE)
+
+  proc <- tryCatch({
+    processx::process$new(
+      command = executable,
+      args = args,
+      wd = proc_wd,
+      env = exec_env,
+      stdout = log_file,
+      stderr = "2>&1",
+      cleanup = FALSE,
+      cleanup_tree = FALSE
+    )
+  }, error = function(e) {
+    stop("Failed to start PHANTOM database installer: ", e$message)
+  })
+
+  pid_val <- tryCatch(as.integer(proc$get_pid()), error = function(e) NA_integer_)
+
+  list(
+    process = proc,
+    pid = pid_val,
+    log_file = log_file,
+    phantom_root = phantom_root,
+    started_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
+    status = "running"
+  )
+}
+
 start_phantom_job <- function(isolate_id,
                               input_file_path,
                               phantom_root = NULL,
@@ -492,9 +721,36 @@ start_phantom_job <- function(isolate_id,
   }
   resolved_backend <- if (!is.null(det$backend) && nzchar(det$backend)) det$backend else backend
 
-  # 1. Resolve PHANTOM root directory
+  # 1. Resolve PHANTOM root directory and database config
   if (is.null(phantom_root) || !nzchar(phantom_root)) {
     phantom_root <- det$phantom_root
+  }
+  db_cfg <- resolve_phantom_database_config(
+    phantom_root = phantom_root,
+    settings_override = settings_override
+  )
+
+  # 1b. Preflight database check for local backend
+  if (identical(resolved_backend, "local")) {
+    db_check <- check_phantom_databases(
+      phantom_root = phantom_root,
+      db_dir = db_cfg$db_dir,
+      db_version = db_cfg$db_version
+    )
+    if (!isTRUE(db_check$ready)) {
+      stop(structure(
+        list(
+          message = sprintf(
+            "PHANTOM reference databases are missing at %s (missing: %s). Run 'phantom db install' or click 'Install Reference DBs' in Pharos.",
+            db_check$db_path,
+            paste(db_check$missing, collapse = ", ")
+          ),
+          db_path = db_check$db_path,
+          missing = db_check$missing
+        ),
+        class = c("phantom_db_missing", "error", "condition")
+      ))
+    }
   }
 
   # 2. Resolve run directory (prefer space-free path on macOS/Linux)
@@ -571,6 +827,7 @@ start_phantom_job <- function(isolate_id,
       logs_dir = cfg_logs_dir,
       environments_dir = cfg_envs_dir
     ),
+    database = db_cfg,
     threads = list(
       pharokka = as.integer(cores),
       phold = as.integer(cores),
@@ -670,7 +927,7 @@ start_phantom_job <- function(isolate_id,
     proc_wd <- run_dir
   } else {
     # Local backend
-    args <- c(
+    base_args <- c(
       "-i", staged_fasta,
       "-o", run_dir,
       "-c", config_file,
@@ -680,79 +937,13 @@ start_phantom_job <- function(isolate_id,
       "--quiet",
       prog_args
     )
-    cli_path <- Sys.which("phantom")
-    home_dir <- Sys.getenv("HOME")
-    conda_candidates <- c(
-      file.path(home_dir, ".local", "bin", "phantom"),
-      Sys.glob(file.path(home_dir, c("miniforge3", "miniconda3", "mambaforge", "anaconda3", ".conda"), "envs", c("phantom_env", "snakemake"), "bin", "phantom")),
-      Sys.glob(file.path(home_dir, "opt", c("miniforge3", "miniconda3", "anaconda3"), "envs", c("phantom_env", "snakemake"), "bin", "phantom")),
-      Sys.glob("/opt/homebrew/Caskroom/miniforge/base/envs/*/bin/phantom"),
-      Sys.glob("/opt/homebrew/Caskroom/miniconda/base/envs/*/bin/phantom"),
-      Sys.glob("/opt/miniforge3/envs/*/bin/phantom"),
-      Sys.glob("/opt/miniconda3/envs/*/bin/phantom"),
-      Sys.glob("/opt/anaconda3/envs/*/bin/phantom")
-    )
-    conda_phantom <- { hits <- conda_candidates[file.exists(conda_candidates)]; if (length(hits) > 0) hits[1] else "" }
-    win_conda_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniconda3", "envs", "snakemake", "Scripts", "phantom.exe")
-    win_miniforge_phantom <- file.path(Sys.getenv("USERPROFILE"), "miniforge3", "envs", "snakemake", "Scripts", "phantom.exe")
-    win_venv_phantom <- if (!is.null(phantom_root) && nzchar(phantom_root)) file.path(phantom_root, ".venv", "Scripts", "phantom.exe") else ""
-    unix_venv_phantom <- if (!is.null(phantom_root) && nzchar(phantom_root)) file.path(phantom_root, ".venv", "bin", "phantom") else ""
-
-    if (nzchar(cli_path)) {
-      executable <- cli_path
-    } else if (nzchar(conda_phantom)) {
-      executable <- conda_phantom
-    } else if (nzchar(win_conda_phantom) && file.exists(win_conda_phantom)) {
-      executable <- win_conda_phantom
-    } else if (nzchar(win_miniforge_phantom) && file.exists(win_miniforge_phantom)) {
-      executable <- win_miniforge_phantom
-    } else if (nzchar(win_venv_phantom) && file.exists(win_venv_phantom)) {
-      executable <- win_venv_phantom
-    } else if (nzchar(unix_venv_phantom) && file.exists(unix_venv_phantom)) {
-      executable <- unix_venv_phantom
-    } else {
-      py_candidates <- c(
-        if (!is.null(phantom_root) && nzchar(phantom_root)) file.path(phantom_root, ".venv", "bin", "python") else character(0),
-        Sys.glob(file.path(home_dir, c("miniforge3", "miniconda3", "mambaforge", "anaconda3", ".conda"), "envs", c("phantom_env", "snakemake"), "bin", "python")),
-        Sys.glob(file.path(home_dir, "opt", c("miniforge3", "miniconda3", "anaconda3"), "envs", c("phantom_env", "snakemake"), "bin", "python")),
-        Sys.glob("/opt/homebrew/Caskroom/miniforge/base/envs/*/bin/python"),
-        Sys.glob("/opt/homebrew/Caskroom/miniconda/base/envs/*/bin/python"),
-        Sys.glob("/opt/miniforge3/envs/*/bin/python"),
-        Sys.glob("/opt/miniconda3/envs/*/bin/python"),
-        Sys.glob("/opt/anaconda3/envs/*/bin/python"),
-        Sys.which("python3"),
-        Sys.which("python")
-      )
-      py_hits <- py_candidates[nzchar(py_candidates) & file.exists(py_candidates)]
-      executable <- if (length(py_hits) > 0) py_hits[1] else "python3"
-      cli_mod <- if (file.exists(file.path(proc_wd, "UI", "cli.py"))) "UI.cli" else "phantom.UI.cli"
-      args <- c("-m", cli_mod, args)
-    }
+    cli_info <- resolve_local_phantom_cli(phantom_root = phantom_root, proc_wd = proc_wd)
+    executable <- cli_info$executable
+    args <- c(cli_info$prefix_args, base_args)
   }
 
   # Enrich PATH for GUI-launched R/Pharos sessions (macOS Finder lacks conda/homebrew PATH)
-  exec_env <- Sys.getenv()
-  extra_bins <- c(
-    dirname(executable),
-    file.path(Sys.getenv("HOME"), ".local", "bin"),
-    Sys.glob(file.path(Sys.getenv("HOME"), c("miniforge3", "miniconda3", "mambaforge", "anaconda3", ".conda"), "envs", "*", "bin")),
-    file.path(Sys.getenv("HOME"), c("miniforge3", "miniconda3", "mambaforge", "anaconda3"), "bin"),
-    Sys.glob("/opt/homebrew/Caskroom/miniforge/base/envs/*/bin"),
-    "/opt/homebrew/Caskroom/miniforge/base/bin",
-    Sys.glob("/opt/homebrew/Caskroom/miniconda/base/envs/*/bin"),
-    "/opt/homebrew/Caskroom/miniconda/base/bin",
-    Sys.glob("/opt/anaconda3/envs/*/bin"),
-    "/opt/anaconda3/bin",
-    "/opt/homebrew/bin",
-    "/usr/local/bin"
-  )
-  extra_bins <- unique(extra_bins[dir.exists(extra_bins)])
-  if (length(extra_bins) > 0) {
-    cur_path <- exec_env[["PATH"]]
-    if (is.null(cur_path) || is.na(cur_path)) cur_path <- ""
-    exec_env[["PATH"]] <- paste(c(extra_bins, cur_path), collapse = .Platform$path.sep)
-  }
-  exec_env[["PYTHONUNBUFFERED"]] <- "1"
+  exec_env <- build_phantom_exec_env(executable)
 
   # 6. Spawn detached process so closing browser/UI does not abort long runs
   proc <- tryCatch({

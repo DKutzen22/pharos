@@ -7,6 +7,11 @@ test_that("start_phantom_job creates valid job structure and staging", {
   tmp_out <- tempfile("mock_runs_")
   dir.create(tmp_root, recursive = TRUE)
   dir.create(tmp_out, recursive = TRUE)
+  for (tool in c("pharokka", "phold", "phynteny")) {
+    d <- file.path(tmp_root, "workflow", "databases", "v1.0.0", tool)
+    dir.create(d, recursive = TRUE)
+    writeLines("mock", file.path(d, "db.txt"))
+  }
   on.exit(unlink(c(tmp_fasta, tmp_root, tmp_out), recursive = TRUE), add = TRUE)
   writeLines(c(">test_phage_01", "ATGCGATCGATCGATC"), tmp_fasta)
 
@@ -71,4 +76,87 @@ test_that("detect_phantom_installation validates ssh backend options", {
     expect_equal(res_ok$backend, "ssh")
     expect_null(res_ok$reason)
   }
+})
+
+test_that("check_phantom_databases detects missing, empty, and ready directories", {
+  tmp_root <- tempfile("mock_db_root_")
+  dir.create(tmp_root, recursive = TRUE)
+  on.exit(unlink(tmp_root, recursive = TRUE), add = TRUE)
+
+  res_missing <- check_phantom_databases(phantom_root = tmp_root, db_dir = "workflow/databases", db_version = "v1.0.0")
+  expect_false(isTRUE(res_missing$ready))
+  expect_equal(res_missing$missing, c("pharokka", "phold", "phynteny"))
+
+  # Create empty pharokka dir and populated phold/phynteny dirs
+  dir.create(file.path(tmp_root, "workflow", "databases", "v1.0.0", "pharokka"), recursive = TRUE)
+  for (tool in c("phold", "phynteny")) {
+    d <- file.path(tmp_root, "workflow", "databases", "v1.0.0", tool)
+    dir.create(d, recursive = TRUE)
+    writeLines("ok", file.path(d, "marker.txt"))
+  }
+
+  res_partial <- check_phantom_databases(phantom_root = tmp_root, db_dir = "workflow/databases", db_version = "v1.0.0")
+  expect_false(isTRUE(res_partial$ready))
+  expect_equal(res_partial$missing, "pharokka")
+
+  writeLines("ok", file.path(tmp_root, "workflow", "databases", "v1.0.0", "pharokka", "marker.txt"))
+  res_ready <- check_phantom_databases(phantom_root = tmp_root, db_dir = "workflow/databases", db_version = "v1.0.0")
+  expect_true(isTRUE(res_ready$ready))
+  expect_length(res_ready$missing, 0L)
+})
+
+test_that("start_phantom_job writes database block to run_config.json and enforces local preflight", {
+  tmp_fasta <- tempfile(fileext = ".fasta")
+  tmp_root <- tempfile("mock_phantom_cfg_")
+  tmp_out <- tempfile("mock_runs_cfg_")
+  dir.create(tmp_root, recursive = TRUE)
+  dir.create(tmp_out, recursive = TRUE)
+  on.exit(unlink(c(tmp_fasta, tmp_root, tmp_out), recursive = TRUE), add = TRUE)
+  writeLines(c(">test_phage_02", "ATGCGATCGATCGATC"), tmp_fasta)
+
+  testthat::local_mocked_bindings(
+    detect_phantom_installation = function(...) {
+      list(installed = TRUE, backend = "local", executable = "echo", phantom_root = tmp_root, reason = NULL)
+    },
+    .package = "pharos"
+  )
+
+  expect_error(
+    start_phantom_job(
+      isolate_id = "test_phage_02",
+      input_file_path = tmp_fasta,
+      phantom_root = tmp_root,
+      output_root = tmp_out,
+      backend = "local"
+    ),
+    class = "phantom_db_missing"
+  )
+
+  custom_db_dir <- file.path(tmp_root, "custom_dbs")
+  for (tool in c("pharokka", "phold", "phynteny")) {
+    d <- file.path(custom_db_dir, "v2.0.0", tool)
+    dir.create(d, recursive = TRUE)
+    writeLines("ok", file.path(d, "db.bin"))
+  }
+
+  job <- start_phantom_job(
+    isolate_id = "test_phage_02",
+    input_file_path = tmp_fasta,
+    phantom_root = tmp_root,
+    output_root = tmp_out,
+    backend = "local",
+    settings_override = list(
+      database = list(
+        db_dir = custom_db_dir,
+        db_version = "v2.0.0",
+        db_base_url = "https://example.org/phantom-db"
+      )
+    )
+  )
+
+  cfg_json <- jsonlite::fromJSON(file.path(job$run_dir, "run_config.json"))
+  expect_true(is.list(cfg_json$database))
+  expect_equal(cfg_json$database$db_dir, custom_db_dir)
+  expect_equal(cfg_json$database$db_version, "v2.0.0")
+  expect_equal(cfg_json$database$db_base_url, "https://example.org/phantom-db")
 })

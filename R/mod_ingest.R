@@ -145,6 +145,7 @@ mod_ingest_ui <- function(id) {
                   )
                 )
               ),
+              shiny::uiOutput(ns("phantom_db_banner")),
               shiny::div(
                 class = "mt-3 d-flex align-items-center gap-3 flex-wrap",
                 shiny::actionButton(
@@ -513,6 +514,8 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
     # Active Pipeline Job State
     active_job <- shiny::reactiveVal(NULL)
     live_log_text <- shiny::reactiveVal("Waiting for pipeline trigger...")
+    db_install_job <- shiny::reactiveVal(NULL)
+    db_check_trigger <- shiny::reactiveVal(0)
 
     # Load initial config settings into inputs
     shiny::observe({
@@ -695,7 +698,10 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
           backend_opts = backend_opts
         )
       }, error = function(e) {
-        if (inherits(e, "phantom_not_installed") || grepl("PHANTOM is not installed", e$message, fixed = TRUE)) {
+        if (inherits(e, "phantom_db_missing")) {
+          status_msg(list(type = "danger", text = e$message))
+          db_check_trigger(db_check_trigger() + 1)
+        } else if (inherits(e, "phantom_not_installed") || grepl("PHANTOM is not installed", e$message, fixed = TRUE)) {
           status_msg(list(type = "danger", text = e$message))
           err_backend <- if (!is.null(e$backend) && nzchar(e$backend)) e$backend else selected_backend
           setup_ui <- if (identical(err_backend, "wsl")) {
@@ -784,6 +790,112 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
         }
       })
     }, ignoreInit = TRUE)
+
+    # Reference Database Status Banner & Async Download
+    output$phantom_db_banner <- shiny::renderUI({
+      db_check_trigger()
+      selected_backend <- if (!is.null(input$pipeline_backend)) input$pipeline_backend else "auto"
+      if (!selected_backend %in% c("auto", "local")) return(NULL)
+
+      install_job <- db_install_job()
+      if (!is.null(install_job) && identical(install_job$status, "running")) {
+        return(shiny::div(
+          class = "alert alert-info d-flex align-items-center justify-content-between gap-3 mt-3 mb-0",
+          shiny::div(
+            class = "d-flex align-items-center gap-2",
+            shiny::tags$span(class = "spinner-border spinner-border-sm"),
+            shiny::tags$span(
+              shiny::tags$strong("Downloading PHANTOM reference databases... "),
+              sprintf("Running in background (log: %s).", basename(install_job$log_file))
+            )
+          )
+        ))
+      }
+
+      det <- tryCatch(detect_phantom_installation(backend = "local"), error = function(e) list(installed = FALSE))
+      if (!isTRUE(det$installed)) return(NULL)
+
+      db_status <- tryCatch(check_phantom_databases(phantom_root = det$phantom_root), error = function(e) NULL)
+      if (is.null(db_status) || isTRUE(db_status$ready)) return(NULL)
+
+      shiny::div(
+        class = "alert alert-warning d-flex align-items-center justify-content-between flex-wrap gap-3 mt-3 mb-0",
+        shiny::div(
+          shiny::tags$strong("Reference databases missing: "),
+          sprintf(
+            "Missing %s at %s. Download reference databases before running PHANTOM locally.",
+            paste(db_status$missing, collapse = ", "),
+            db_status$db_path
+          )
+        ),
+        shiny::actionButton(
+          session$ns("btn_install_phantom_dbs"),
+          "Download Reference DBs",
+          class = "btn-warning btn-sm",
+          icon = shiny::icon("database")
+        )
+      )
+    })
+
+    shiny::observeEvent(input$btn_install_phantom_dbs, {
+      cur_install <- db_install_job()
+      if (!is.null(cur_install) && identical(cur_install$status, "running")) {
+        shiny::showNotification("Reference database download is already in progress.", type = "message", session = session)
+        return()
+      }
+      job <- tryCatch({
+        start_phantom_db_install()
+      }, error = function(e) {
+        status_msg(list(type = "danger", text = paste0("Failed to start database download: ", e$message)))
+        shiny::showNotification(paste("Database download failed:", e$message), type = "error", session = session)
+        NULL
+      })
+      if (!is.null(job)) {
+        db_install_job(job)
+        status_msg(list(
+          type = "info",
+          text = sprintf("Started PHANTOM reference database download in the background (PID %s).", as.character(job$pid))
+        ))
+      }
+    }, ignoreInit = TRUE)
+
+    shiny::observe({
+      install_job <- db_install_job()
+      if (is.null(install_job) || !identical(install_job$status, "running")) return()
+
+      shiny::invalidateLater(2000, session)
+      cur <- shiny::isolate(db_install_job())
+      if (is.null(cur) || !identical(cur$status, "running")) return()
+
+      proc <- cur$process
+      alive <- if (inherits(proc, "process")) proc$is_alive() else is_pid_alive(cur$pid)
+      if (isTRUE(alive)) return()
+
+      exit_status <- if (inherits(proc, "process")) proc$get_exit_status() else 0L
+      if (!is.null(exit_status) && identical(as.integer(exit_status), 0L)) {
+        cur$status <- "completed"
+        db_install_job(NULL)
+        db_check_trigger(db_check_trigger() + 1)
+        status_msg(list(
+          type = "success",
+          text = "PHANTOM reference databases downloaded and installed successfully!"
+        ))
+        shiny::showNotification("PHANTOM reference databases installed!", type = "message", session = session)
+      } else {
+        cur$status <- "failed"
+        db_install_job(NULL)
+        db_check_trigger(db_check_trigger() + 1)
+        tail_msg <- if (!is.null(cur$log_file) && file.exists(cur$log_file)) {
+          paste(utils::tail(readLines(cur$log_file, warn = FALSE), 5), collapse = " | ")
+        } else {
+          "Check installation log for details."
+        }
+        status_msg(list(
+          type = "danger",
+          text = sprintf("PHANTOM database download failed (exit %s): %s", as.character(exit_status), tail_msg)
+        ))
+      }
+    })
 
     # Cancel active detached PHANTOM Job
     shiny::observeEvent(input$btn_cancel_pipeline, {
@@ -895,10 +1007,17 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
         } else {
           detect_pipeline_milestone(read_job_log_tail(job, 15))$stage
         }
-        return(shiny::tags$span(
-          class = "badge bg-primary d-flex align-items-center gap-1",
-          shiny::tags$span(class = "spinner-border spinner-border-sm"),
-          paste0("Running: ", stage_desc, prog_pct)
+        return(shiny::tagList(
+          shiny::tags$span(
+            class = "badge bg-primary d-flex align-items-center gap-1",
+            shiny::tags$span(class = "spinner-border spinner-border-sm"),
+            paste0("Running: ", stage_desc, prog_pct)
+          ),
+          shiny::tags$small(
+            class = "text-muted",
+            shiny::icon("info-circle"),
+            " Safe to close this browser tab — PHANTOM runs detached in the background."
+          )
         ))
       }
       if (job$status == "completed") {

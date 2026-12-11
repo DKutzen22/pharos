@@ -475,10 +475,20 @@ ingest_phantom_dir <- function(run_dir) {
         feat_aa <- if (length(aa_map) > 0) ifelse(clean_p$locus_tag %in% names(aa_map), aa_map[clean_p$locus_tag], "") else ""
         feat_nt <- if (length(nt_map) > 0) ifelse(clean_p$locus_tag %in% names(nt_map), nt_map[clean_p$locus_tag], "") else ""
 
+        raw_ft <- if ("feature" %in% colnames(clean_p)) {
+          as.character(clean_p$feature)
+        } else if ("feature_type" %in% colnames(clean_p)) {
+          as.character(clean_p$feature_type)
+        } else {
+          rep("CDS", nrow(clean_p))
+        }
+        valid_ft <- c("CDS", "tRNA", "tmRNA", "CRISPR", "repeat_region")
+        parsed_ft <- ifelse(raw_ft %in% valid_ft, raw_ft, "CDS")
+
         feat_df <- data.frame(
           phage_id = iso_name,
           locus_tag = clean_p$locus_tag,
-          feature_type = "CDS",
+          feature_type = parsed_ft,
           start_pos = clean_p$start_pos,
           end_pos = clean_p$end_pos,
           strand = clean_p$strand,
