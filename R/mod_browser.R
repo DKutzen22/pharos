@@ -1684,9 +1684,15 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
         bit_val <- if (has_row && "bitscore" %in% names(row_df) && !is.na(row_df$bitscore[1])) row_df$bitscore[1] else NA_real_
         eval_val <- if (has_row && "evalue" %in% names(row_df) && !is.na(row_df$evalue[1])) row_df$evalue[1] else NA_real_
         conf_val <- if (has_row && "confidence_score" %in% names(row_df) && !is.na(row_df$confidence_score[1])) row_df$confidence_score[1] else NA_real_
+        metrics_list <- if (has_row && "metrics_json" %in% names(row_df) && !is.na(row_df$metrics_json[1]) && nzchar(trimws(row_df$metrics_json[1]))) {
+          tryCatch(jsonlite::fromJSON(row_df$metrics_json[1], simplifyVector = TRUE), error = function(e) list())
+        } else {
+          list()
+        }
+        has_metrics <- is.list(metrics_list) && length(metrics_list) > 0
         has_notes <- !is.null(notes_str) && nzchar(trimws(notes_str))
 
-        if (is.na(bit_val) && is.na(eval_val) && is.na(conf_val) && !has_notes) {
+        if (is.na(bit_val) && is.na(eval_val) && is.na(conf_val) && !has_metrics && !has_notes) {
           return(NULL)
         }
 
@@ -1708,6 +1714,17 @@ mod_browser_server <- function(id, pool, refresh_trigger = NULL,
                   shiny::tags$span(class = "font-monospace fw-bold fs-7 text-main", eval_str)
                 )
               }
+            )
+          },
+          if (has_metrics) {
+            shiny::div(
+              class = "d-flex flex-wrap gap-1 mb-2",
+              lapply(names(metrics_list), function(k) {
+                shiny::tags$span(
+                  class = "badge badge-soft-neutral font-monospace fs-8",
+                  sprintf("%s: %s", k, as.character(metrics_list[[k]]))
+                )
+              })
             )
           },
           if (!is.na(conf_val)) {

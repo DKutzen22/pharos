@@ -861,7 +861,7 @@ db_merge_phantom_phage <- function(pool, parsed_bundle, target_phage_id = NULL) 
     matched_fids <- integer(0)
 
     valid_annot_cols <- c("feature_id", "tool_source", "product", "phrog_id", "phrog_category",
-                          "evalue", "bitscore", "confidence_score", "is_primary", "notes")
+                          "evalue", "bitscore", "confidence_score", "is_primary", "notes", "metrics_json")
     valid_feat_cols <- c("phage_id", "locus_tag", "feature_type", "start_pos", "end_pos",
                          "strand", "is_partial", "nt_seq", "aa_seq", "gene_symbol")
 

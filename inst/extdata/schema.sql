@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS annotations (
     confidence_score    REAL CHECK(confidence_score IS NULL OR (confidence_score >= 0.0 AND confidence_score <= 1.0)),
     is_primary          INTEGER NOT NULL DEFAULT 0 CHECK(is_primary IN (0, 1)),
     notes               TEXT,
+    metrics_json        TEXT,
     FOREIGN KEY (feature_id) REFERENCES features(feature_id) ON DELETE CASCADE,
     FOREIGN KEY (phrog_category) REFERENCES phrog_categories(category_name) ON UPDATE CASCADE ON DELETE SET NULL
 );

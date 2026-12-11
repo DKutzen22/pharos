@@ -133,6 +133,7 @@ init_pharos_db <- function(pool, schema_path = NULL) {
 
   # Run migrations for CHECK constraints and new tables
   migrate_annotations_tool_source(pool)
+  migrate_annotations_metrics_json(pool)
   migrate_phages_topology(pool)
   migrate_phages_host(pool)
   migrate_gene_predictions_table(pool)
@@ -150,6 +151,27 @@ init_pharos_db <- function(pool, schema_path = NULL) {
 #' @export
 init_db <- function(pool, schema_path = NULL) {
   init_pharos_db(pool, schema_path)
+}
+
+#' Migrate annotations table to add metrics_json column
+#'
+#' @param pool A database pool or DBI connection.
+#' @return Invisible TRUE on success.
+#' @export
+migrate_annotations_metrics_json <- function(pool) {
+  exec_migration <- function(con) {
+    if (!("annotations" %in% DBI::dbListTables(con))) return(invisible(TRUE))
+    cols <- DBI::dbListFields(con, "annotations")
+    if (!("metrics_json" %in% cols)) {
+      DBI::dbExecute(con, "ALTER TABLE annotations ADD COLUMN metrics_json TEXT;")
+    }
+    invisible(TRUE)
+  }
+  if (inherits(pool, "Pool")) {
+    pool::poolWithTransaction(pool, exec_migration)
+  } else {
+    exec_migration(pool)
+  }
 }
 
 #' Migrate annotations table to include 'curated' tool_source CHECK constraint

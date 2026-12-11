@@ -15,6 +15,42 @@
   ifelse(is_missing, NA_character_, sub("^phrog_", "", v, ignore.case = TRUE))
 }
 
+.pack_tool_metrics <- function(df, field_map, prefix = NULL) {
+  n <- nrow(df)
+  if (n == 0) return(list(notes = character(0), metrics_json = character(0)))
+  is_ok <- function(x) {
+    !is.na(x) && nzchar(trimws(as.character(x))) && !(trimws(as.character(x)) %in% c("NA", "None", "none", "No_PHROG"))
+  }
+  notes_out <- character(n)
+  json_out <- character(n)
+  present_fields <- field_map[vapply(field_map, function(col) col %in% colnames(df), logical(1))]
+
+  for (i in seq_len(n)) {
+    parts <- character(0)
+    m_list <- list()
+    for (label in names(present_fields)) {
+      col <- present_fields[[label]]
+      val <- df[[col]][i]
+      if (is_ok(val)) {
+        v_chr <- trimws(as.character(val))
+        parts <- c(parts, paste0(label, ": ", v_chr))
+        m_list[[col]] <- v_chr
+      }
+    }
+    notes_out[i] <- if (length(parts) > 0) {
+      if (!is.null(prefix) && nzchar(prefix)) paste0("[", prefix, "] ", paste(parts, collapse = " | ")) else paste(parts, collapse = " | ")
+    } else {
+      NA_character_
+    }
+    json_out[i] <- if (length(m_list) > 0) {
+      as.character(jsonlite::toJSON(m_list, auto_unbox = TRUE))
+    } else {
+      NA_character_
+    }
+  }
+  list(notes = notes_out, metrics_json = json_out)
+}
+
 resolve_tool_columns <- function(df, tool = c("pharokka", "phold", "phynteny", "safety")) {
   tool <- match.arg(tool)
   if (nrow(df) == 0) return(df)
@@ -27,7 +63,14 @@ resolve_tool_columns <- function(df, tool = c("pharokka", "phold", "phynteny", "
       strand = c("strand", "frame", "orientation"),
       product = c("annot", "product", "annotation", "function"),
       phrog_id = c("phrog", "phrog_id", "PHROG"),
-      phrog_category = c("category", "phrog_category", "functional_category")
+      phrog_category = c("category", "phrog_category", "functional_category"),
+      evalue = c("mmseqs_eval", "evalue", "eval", "phrog_evalue"),
+      bitscore = c("mmseqs_alnScore", "bitscore", "alnScore", "phrog_bitscore"),
+      pident = c("mmseqs_pident", "pident", "identity"),
+      qcov = c("mmseqs_qcov", "qcov"),
+      tcov = c("mmseqs_tcov", "tcov"),
+      method = c("Method", "method", "annotation_method"),
+      top_hit = c("top_hit", "mmseqs_top_hit")
     ),
     phold = list(
       locus_tag = c("cds_id", "locus_tag", "ID"),
@@ -40,6 +83,10 @@ resolve_tool_columns <- function(df, tool = c("pharokka", "phold", "phynteny", "
       annotation_source = c("annotation_source", "annotation_method"),
       annotation_confidence = c("annotation_confidence", "confidence"),
       fident = c("fident", "pident", "identity"),
+      qcov = c("qcov", "foldseek_qcov"),
+      tcov = c("tcov", "foldseek_tcov"),
+      alntmscore = c("alntmscore", "tmscore"),
+      lddt = c("lddt"),
       prostt5_confidence = c("prostt5_confidence", "plddt")
     ),
     phynteny = list(
@@ -51,6 +98,7 @@ resolve_tool_columns <- function(df, tool = c("pharokka", "phold", "phynteny", "
       phrog_category = c("phrog_category", "category"),
       phynteny_category = c("phynteny_category", "phynteny_cat", "predicted_category"),
       confidence_score = c("phynteny_confidence", "confidence", "probability", "phynteny_score"),
+      phynteny_score = c("phynteny_score", "score"),
       product = c("phynteny_product", "product")
     ),
     safety = list(
@@ -521,17 +569,26 @@ ingest_phantom_dir <- function(run_dir) {
           ifelse(is.na(clean_p$product) | clean_p$product == "", "hypothetical protein", clean_p$product)
         } else "hypothetical protein"
 
+        pk_packed <- .pack_tool_metrics(
+          clean_p,
+          list("Method" = "method", "Ident" = "pident", "qCov" = "qcov", "tCov" = "tcov", "TopHit" = "top_hit"),
+          prefix = "Pharokka"
+        )
+        pk_eval <- if ("evalue" %in% colnames(clean_p)) suppressWarnings(as.numeric(clean_p$evalue)) else rep(NA_real_, nrow(clean_p))
+        pk_bit <- if ("bitscore" %in% colnames(clean_p)) suppressWarnings(as.numeric(clean_p$bitscore)) else rep(NA_real_, nrow(clean_p))
+
         annot_df <- data.frame(
           locus_tag = clean_p$locus_tag,
           tool_source = "pharokka",
           product = products,
           phrog_id = phrog_ids,
           phrog_category = categories,
-          evalue = NA_real_,
-          bitscore = NA_real_,
+          evalue = pk_eval,
+          bitscore = pk_bit,
           confidence_score = 1.0,
           is_primary = 1L,
-          notes = NA_character_,
+          notes = pk_packed$notes,
+          metrics_json = pk_packed$metrics_json,
           stringsAsFactors = FALSE
         )
         all_annotations[[length(all_annotations) + 1]] <- annot_df
@@ -589,25 +646,20 @@ ingest_phantom_dir <- function(run_dir) {
         clean_ph <- resolve_tool_columns(raw_ph, tool = "phold")
         if ("locus_tag" %in% colnames(clean_ph)) {
           n_ph <- nrow(clean_ph)
-          is_valid_val <- function(x) {
-            !is.na(x) && nzchar(trimws(as.character(x))) && !(trimws(as.character(x)) %in% c("NA", "None", "none"))
-          }
-          ph_notes <- vapply(seq_len(n_ph), function(i) {
-            parts <- character(0)
-            if ("tophit_protein" %in% colnames(clean_ph) && is_valid_val(clean_ph$tophit_protein[i])) {
-              parts <- c(parts, paste0("Hit: ", trimws(as.character(clean_ph$tophit_protein[i]))))
-            }
-            if ("annotation_source" %in% colnames(clean_ph) && is_valid_val(clean_ph$annotation_source[i])) {
-              parts <- c(parts, paste0("Source: ", trimws(as.character(clean_ph$annotation_source[i]))))
-            }
-            if ("fident" %in% colnames(clean_ph) && is_valid_val(clean_ph$fident[i])) {
-              parts <- c(parts, paste0("Ident: ", trimws(as.character(clean_ph$fident[i]))))
-            }
-            if ("prostt5_confidence" %in% colnames(clean_ph) && is_valid_val(clean_ph$prostt5_confidence[i])) {
-              parts <- c(parts, paste0("ProstT5: ", trimws(as.character(clean_ph$prostt5_confidence[i]))))
-            }
-            if (length(parts) > 0) paste0("[Phold] ", paste(parts, collapse = " | ")) else NA_character_
-          }, character(1))
+          ph_packed <- .pack_tool_metrics(
+            clean_ph,
+            list(
+              "Hit" = "tophit_protein",
+              "Source" = "annotation_source",
+              "Ident" = "fident",
+              "qCov" = "qcov",
+              "tCov" = "tcov",
+              "TM-score" = "alntmscore",
+              "lDDT" = "lddt",
+              "ProstT5" = "prostt5_confidence"
+            ),
+            prefix = "Phold"
+          )
 
           ph_conf <- if ("prostt5_confidence" %in% colnames(clean_ph)) {
             raw_p5 <- suppressWarnings(as.numeric(clean_ph$prostt5_confidence))
@@ -626,7 +678,8 @@ ingest_phantom_dir <- function(run_dir) {
             bitscore = if ("bitscore" %in% colnames(clean_ph)) as.numeric(clean_ph$bitscore) else NA_real_,
             confidence_score = ph_conf,
             is_primary = 0L,
-            notes = ph_notes,
+            notes = ph_packed$notes,
+            metrics_json = ph_packed$metrics_json,
             stringsAsFactors = FALSE
           )
           all_annotations[[length(all_annotations) + 1]] <- annot_ph
@@ -723,6 +776,12 @@ ingest_phantom_dir <- function(run_dir) {
                    clean_py$product)
           } else "hypothetical protein"
 
+          py_packed <- .pack_tool_metrics(
+            clean_py,
+            list("PhyntenyScore" = "phynteny_score"),
+            prefix = "Phynteny"
+          )
+
           annot_py <- data.frame(
             locus_tag = clean_py$locus_tag,
             tool_source = "phynteny",
@@ -733,7 +792,8 @@ ingest_phantom_dir <- function(run_dir) {
             bitscore = NA_real_,
             confidence_score = conf_scores,
             is_primary = 0L,
-            notes = NA_character_,
+            notes = py_packed$notes,
+            metrics_json = py_packed$metrics_json,
             stringsAsFactors = FALSE
           )
           all_annotations[[length(all_annotations) + 1]] <- annot_py

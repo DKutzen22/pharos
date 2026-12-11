@@ -170,6 +170,43 @@ testthat::test_that("Ingest PHANTOM directory parses Phynteny and CheckV outputs
   testthat::expect_equal(py_annot$confidence_score[2], 0.85)
 })
 
+testthat::test_that("ingest_phantom_dir captures Pharokka evalue/bitscore and metrics_json across tools", {
+  tmp_run <- tempfile("phantom_metrics_")
+  iso_dir <- file.path(tmp_run, "iso_m")
+  dir.create(file.path(iso_dir, "pharokka"), recursive = TRUE)
+  dir.create(file.path(iso_dir, "phold"), recursive = TRUE)
+  on.exit(unlink(tmp_run, recursive = TRUE), add = TRUE)
+
+  utils::write.table(
+    data.frame(
+      gene = "iso_0001", start = 1L, stop = 300L, frame = "+",
+      annot = "terminase large subunit", phrog = "phrog_101", category = "head and packaging",
+      mmseqs_eval = 1.5e-42, mmseqs_alnScore = 185.0, mmseqs_pident = 94.2, Method = "MMseqs2",
+      stringsAsFactors = FALSE
+    ),
+    file = file.path(iso_dir, "pharokka", "pharokka_cds_final_merged_output.tsv"),
+    sep = "\t", row.names = FALSE, quote = FALSE
+  )
+  utils::write.table(
+    data.frame(
+      cds_id = "iso_0001", phold_product = "terminase large subunit", phold_phrog = "101",
+      phold_category = "head and packaging", foldseek_evalue = 2.0e-30, foldseek_bitscore = 210.5,
+      qcov = 0.92, alntmscore = 0.88, prostt5_confidence = 85.0,
+      stringsAsFactors = FALSE
+    ),
+    file = file.path(iso_dir, "phold", "phold_per_cds_predictions.tsv"),
+    sep = "\t", row.names = FALSE, quote = FALSE
+  )
+
+  parsed <- ingest_phantom_dir(tmp_run)
+  pk <- parsed$annotations[parsed$annotations$tool_source == "pharokka", ]
+  ph <- parsed$annotations[parsed$annotations$tool_source == "phold", ]
+  testthat::expect_equal(pk$evalue[1], 1.5e-42)
+  testthat::expect_equal(pk$bitscore[1], 185.0)
+  testthat::expect_true(grepl("94.2", pk$metrics_json[1]))
+  testthat::expect_true(grepl("0.88", ph$metrics_json[1]))
+})
+
 testthat::test_that("infer_phantom_topology detects CheckV DTR/ITR and pharokka.gbk circularity", {
   # 1. CheckV completeness_method containing "DTR (high-confidence)" -> "circular"
   tmp_dtr <- file.path(tempdir(), "test_topo_dtr")
