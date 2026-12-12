@@ -319,13 +319,34 @@ ingest_phantom_dir <- function(run_dir) {
   stopifnot(dir.exists(run_dir))
 
   # Determine if run_dir is an isolate dir or a parent directory with multiple isolates
-  isolate_dirs <- if (dir.exists(file.path(run_dir, "pharokka")) || dir.exists(file.path(run_dir, "defense_finder"))) {
+  .is_isolate_dir <- function(d) {
+    bn <- basename(d)
+    if (bn %in% c("logs", "Input", "databases") || startsWith(bn, ".")) {
+      return(FALSE)
+    }
+    if (file.exists(file.path(d, "pharos_manifest.json"))) {
+      return(TRUE)
+    }
+    pk_dir <- file.path(d, "pharokka")
+    if (dir.exists(pk_dir) && (
+      file.exists(file.path(pk_dir, "pharokka_cds_final_merged_output.tsv")) ||
+        file.exists(file.path(pk_dir, "pharokka.gbk")) ||
+        length(list.files(pk_dir, pattern = "\\.(tsv|gbk)$")) > 0
+    )) {
+      return(TRUE)
+    }
+    df_dir <- file.path(d, "defense_finder")
+    if (dir.exists(df_dir) && length(list.files(df_dir, pattern = "\\.tsv$")) > 0) {
+      return(TRUE)
+    }
+    length(list.files(d, pattern = "pharokka.*\\.(tsv|gbk)$")) > 0
+  }
+
+  isolate_dirs <- if (.is_isolate_dir(run_dir)) {
     run_dir
   } else {
     subdirs <- list.dirs(run_dir, full.names = TRUE, recursive = FALSE)
-    has_sub <- vapply(subdirs, function(d) {
-      dir.exists(file.path(d, "pharokka")) || dir.exists(file.path(d, "defense_finder")) || length(list.files(d, pattern = "pharokka")) > 0
-    }, logical(1))
+    has_sub <- vapply(subdirs, .is_isolate_dir, logical(1))
     subdirs[has_sub]
   }
 

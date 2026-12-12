@@ -401,3 +401,28 @@ testthat::test_that("assign_primary_annotations applies hierarchical priority on
   # L3: Pharokka absent, Phold is hypothetical -> Phynteny wins
   testthat::expect_equal(res$is_primary[res$locus_tag == "L3"], c(1L, 0L))
 })
+
+testthat::test_that("ingest_phantom_dir ignores logs and hidden directories", {
+  tmp_run <- tempfile("phantom_logs_test_")
+  iso_dir <- file.path(tmp_run, "363", "pharokka")
+  logs_dir <- file.path(tmp_run, "logs", "pharokka")
+  snk_dir <- file.path(tmp_run, ".snakemake", "pharokka")
+  dir.create(iso_dir, recursive = TRUE)
+  dir.create(logs_dir, recursive = TRUE)
+  dir.create(snk_dir, recursive = TRUE)
+  on.exit(unlink(tmp_run, recursive = TRUE), add = TRUE)
+
+  utils::write.table(
+    data.frame(
+      gene = "363_1", start = 1L, stop = 300L, frame = "+",
+      annot = "portal protein", phrog = "phrog_5", category = "head and packaging",
+      stringsAsFactors = FALSE
+    ),
+    file = file.path(iso_dir, "pharokka_cds_final_merged_output.tsv"),
+    sep = "\t", row.names = FALSE, quote = FALSE
+  )
+  writeLines("log line", file.path(logs_dir, "363.log"))
+
+  parsed <- ingest_phantom_dir(tmp_run)
+  testthat::expect_equal(parsed$phages$phage_id, "363")
+})
