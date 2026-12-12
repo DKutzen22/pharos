@@ -41,4 +41,4 @@ For FASTA (`.faa`, `.fna`) and tabular (`.xlsx`, `.csv`) exports, you can narrow
 
 ### Dynamic Consensus TSV Export
 
-From R (or consensus-resolved data frames), `export_consensus_tsv(consensus_df, output_file)` writes the active `resolve_cds_consensus()` output—including `consensus_product`, `consensus_phrog`, `consensus_category`, `consensus_status`, `consensus_tier`, and `evidence_mask`—as a tab-separated `.tsv` file.
+Both the **Export** tab (`Consensus Annotations (.tsv)`) and the R API `export_consensus_tsv(consensus_df, output_file)` write the active `resolve_cds_consensus()` output—including `consensus_product`, `consensus_phrog`, `consensus_category`, `consensus_status`, `consensus_tier`, and `evidence_mask`—as a tab-separated `.tsv` file.

@@ -41,7 +41,8 @@ mod_export_ui <- function(id) {
                 "Amino Acid FASTA (.faa) - Translated CDS" = "faa",
                 "Nucleotide FASTA (.fna) - Whole Genome / CDS" = "fna",
                 "Tabular Excel (.xlsx) - Phages & Features Sheets" = "xlsx",
-                "Normalized Features (.csv) - Flat Tabular Data" = "csv"
+                "Normalized Features (.csv) - Flat Tabular Data" = "csv",
+                "Consensus Annotations (.tsv) - Resolved Multi-Tool Calls" = "consensus_tsv"
               )
             )
           ),
@@ -131,7 +132,8 @@ mod_export_server <- function(id, pool, selected_phage_id) {
           "faa" = "faa",
           "fna" = "fna",
           "xlsx" = "xlsx",
-          "csv" = "csv"
+          "csv" = "csv",
+          "consensus_tsv" = "tsv"
         )
         paste0("pharos_export_", format(Sys.time(), "%Y%m%d_%H%M%S"), ".", ext)
       },
@@ -216,6 +218,20 @@ mod_export_server <- function(id, pool, selected_phage_id) {
             features_list <- lapply(phage_ids, function(p) query_features_drilldown(pool, p))
             all_features <- filter_features_df(do.call(rbind, features_list))
             utils::write.csv(all_features, file = file, row.names = FALSE)
+          },
+          "consensus_tsv" = {
+            cons_list <- lapply(phage_ids, function(p) {
+              ev <- query_cds_evidence(pool, p)
+              if (nrow(ev) == 0) return(data.frame())
+              cur <- query_cds_curations(pool, p)
+              resolve_cds_consensus(ev, cur)
+            })
+            cons_df <- do.call(rbind, cons_list)
+            if (is.null(cons_df) || nrow(cons_df) == 0) {
+              writeLines("No cds_evidence rows found for selected phages.", file)
+            } else {
+              export_consensus_tsv(cons_df, output_file = file)
+            }
           }
         )
       }
