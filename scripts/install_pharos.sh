@@ -146,15 +146,13 @@ case "${OS_NAME}" in
     PHAROS_PORT="${PHAROS_PORT:-3838}"
     mkdir -p "${HOME}/Applications"
     rm -rf "${APP_DIR}"
+    mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 
-    AS_TMP="$(mktemp /tmp/pharos_launcher.XXXXXX.applescript)"
-    cat > "${AS_TMP}" <<'ASEOF'
-set appPath to POSIX path of (path to me)
-set launchScript to appPath & "Contents/Resources/launch_pharos.sh"
-do shell script "/bin/bash " & quoted form of launchScript
-ASEOF
-    osacompile -o "${APP_DIR}" "${AS_TMP}"
-    rm -f "${AS_TMP}"
+    cat > "${APP_DIR}/Contents/MacOS/Pharos" <<'EOF'
+#!/usr/bin/env bash
+exec "$(cd "$(dirname "$0")/../Resources" && pwd)/launch_pharos.sh" "$@"
+EOF
+    chmod +x "${APP_DIR}/Contents/MacOS/Pharos"
 
     cat > "${APP_DIR}/Contents/Resources/launch_pharos.sh" <<EOF
 #!/usr/bin/env bash
@@ -183,15 +181,18 @@ if command -v osascript >/dev/null 2>&1; then
   osascript -e 'display notification "Starting Pharos in your browser..." with title "Pharos"' >/dev/null 2>&1 || true
 fi
 
-"${RSCRIPT_BIN}" -e "pharos::run_pharos_app(port = \${PHAROS_PORT}L, launch.browser = TRUE, auto_shutdown = TRUE)" >"\${LOG_FILE}" 2>&1 </dev/null &
-PID=\$!
+PID_FILE="\$(mktemp /tmp/pharos_pid.XXXXXX)"
+trap 'rm -f "\${PID_FILE}"' EXIT
+
+( nohup "${RSCRIPT_BIN}" -e "pharos::run_pharos_app(port = \${PHAROS_PORT}L, launch.browser = TRUE, auto_shutdown = TRUE)" >"\${LOG_FILE}" 2>&1 </dev/null & echo \$! > "\${PID_FILE}" )
+PID="\$(cat "\${PID_FILE}" 2>/dev/null || true)"
 
 # Poll up to ~8s to catch cold-start crashes while exiting early once Pharos responds
 for _ in \$(seq 1 80); do
   if [ "\${PORT_IN_USE_BY_OTHER}" -eq 0 ] && curl -sf --max-time 1 "http://127.0.0.1:\${PHAROS_PORT}" 2>/dev/null | grep -q "Pharos"; then
     exit 0
   fi
-  if ! kill -0 "\${PID}" 2>/dev/null; then
+  if [ -n "\${PID}" ] && ! kill -0 "\${PID}" 2>/dev/null; then
     if command -v osascript >/dev/null 2>&1; then
       osascript -e "display alert \"Pharos failed to start\" message \"See \${LOG_FILE} for details.\" as critical" >/dev/null 2>&1 || true
     fi
@@ -204,21 +205,35 @@ exit 0
 EOF
     chmod +x "${APP_DIR}/Contents/Resources/launch_pharos.sh"
 
-    ICNS_SRC="$("${RSCRIPT_BIN}" --vanilla --slave -e 'cat(system.file("app/www/pharos.icns", package = "pharos"))' 2>/dev/null || true)"
     PLIST="${APP_DIR}/Contents/Info.plist"
-    if [ -n "${ICNS_SRC}" ] && [ -f "${ICNS_SRC}" ]; then
-      rm -f "${APP_DIR}/Contents/Resources/applet.icns" "${APP_DIR}/Contents/Resources/Assets.car"
-      cp "${ICNS_SRC}" "${APP_DIR}/Contents/Resources/Pharos.icns"
-      /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "${PLIST}" 2>/dev/null || true
-      /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile Pharos" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string Pharos" "${PLIST}"
-    else
-      echo "[Pharos] Warning: pharos.icns not found; using default applet icon."
-    fi
+    cat > "${PLIST}" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>Pharos</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleName</key>
+  <string>Pharos</string>
+  <key>CFBundleDisplayName</key>
+  <string>Pharos</string>
+  <key>CFBundleIdentifier</key>
+  <string>org.kutzen.pharos</string>
+  <key>LSUIElement</key>
+  <true/>
+</dict>
+</plist>
+EOF
 
-    /usr/libexec/PlistBuddy -c "Set :CFBundleName Pharos" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleName string Pharos" "${PLIST}"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Pharos" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Pharos" "${PLIST}"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier org.kutzen.pharos" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string org.kutzen.pharos" "${PLIST}"
-    /usr/libexec/PlistBuddy -c "Set :LSUIElement true" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "${PLIST}"
+    ICNS_SRC="$("${RSCRIPT_BIN}" --vanilla --slave -e 'cat(system.file("app/www/pharos.icns", package = "pharos"))' 2>/dev/null || true)"
+    if [ -n "${ICNS_SRC}" ] && [ -f "${ICNS_SRC}" ]; then
+      cp "${ICNS_SRC}" "${APP_DIR}/Contents/Resources/Pharos.icns"
+      /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string Pharos" "${PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile Pharos" "${PLIST}"
+    else
+      echo "[Pharos] Warning: pharos.icns not found; using default app icon."
+    fi
 
     xattr -dr com.apple.quarantine "${APP_DIR}" >/dev/null 2>&1 || true
     codesign --force --deep --sign - "${APP_DIR}"

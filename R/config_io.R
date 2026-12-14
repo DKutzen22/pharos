@@ -96,7 +96,10 @@ resolve_phantom_config_path <- function(config_path = NULL) {
   candidates <- c(
     here::here("..", "phantom", "workflow", "config.yaml"),
     here::here("phantom", "workflow", "config.yaml"),
-    file.path(Sys.getenv("HOME"), "projects", "phage", "phantom", "workflow", "config.yaml")
+    file.path(Sys.getenv("HOME"), "projects", "phage", "phantom", "workflow", "config.yaml"),
+    file.path(Sys.getenv("HOME"), ".local", "share", "pharos", "phantom", "workflow", "config.yaml"),
+    file.path(Sys.getenv("HOME"), ".local", "share", "phantom", "workflow", "config.yaml"),
+    file.path(tools::R_user_dir("pharos", which = "data"), "phantom", "workflow", "config.yaml")
   )
   found <- candidates[file.exists(candidates)]
   if (length(found) > 0) normalizePath(found[1], mustWork = TRUE) else candidates[1]

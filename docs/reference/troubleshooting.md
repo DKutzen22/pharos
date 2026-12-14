@@ -50,8 +50,10 @@ If `start_phantom_job()` raises a `phantom_db_missing` error on the `local` back
 If a previous Snakemake run was killed mid-execution and left a `.snakemake/locks` directory inside `<run_dir>`, unlock or clean the run directory before re-running that `isolate_id`:
 
 ```bash
-rm -rf ~/projects/phage/runs/<isolate_id>/.snakemake/locks
+rm -rf ~/.local/share/pharos/phantom/Output/<isolate_id>/.snakemake/locks
 ```
+
+*(If you installed PHANTOM standalone via `install_phantom.sh`, check `~/.local/share/phantom/Output/<isolate_id>/.snakemake/locks` instead; on Windows, check `tools::R_user_dir("pharos", "data")/runs/<isolate_id>/.snakemake/locks`.)*
 
 ### Recovering Annotations After a Failed Run
 If Phold or Phynteny fails after Pharokka has already completed, check the **Failure Summary** card in **Run Pipeline**. When `pharokka_cds_final_merged_output.tsv` or `pharokka.gbk` is present, click **Import Partial Results** to ingest the Pharokka baseline annotations into SQLite.
