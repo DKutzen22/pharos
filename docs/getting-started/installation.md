@@ -8,6 +8,12 @@ sidebar:
 
 Pharos requires **R (>= 4.2.0)**. You can install it using the cross-platform installer scripts (which also create desktop/app launchers), directly as an R package via `pak`, or inside Docker.
 
+:::tip[New to the command line? How to open Terminal or PowerShell]
+- **macOS:** Press `Cmd + Space`, type `Terminal`, and press `Enter` (or open **Applications → Utilities → Terminal**).
+- **Linux:** Press `Ctrl + Alt + T` or open **Terminal** from your application menu.
+- **Windows:** Press `Win + X` (or open the Start menu), type `PowerShell`, and open **Windows PowerShell** (or **Windows Terminal**).
+:::
+
 ## Quick Installer (Recommended)
 
 ### macOS & Linux
@@ -31,7 +37,7 @@ curl -fsSL https://raw.githubusercontent.com/DKutzen22/pharos/main/scripts/insta
 What the script does on each platform:
 
 - **macOS (`Darwin`):**
-  1. Checks for `Rscript` (installing `r` via Homebrew if missing; requires Homebrew or a manual CRAN R install).
+  1. Checks for `Rscript` (installing `r` via **Homebrew** if missing; requires Homebrew or a manual CRAN R install). Homebrew is a free macOS package manager (`brew.sh`) that installs command-line software, and some R packages also rely on Apple's **Xcode Command Line Tools** (`xcode-select --install`), which provide the C/C++ compilers needed to build packages from source.
   2. Installs `pak` and `DKutzen22/pharos@*release` (falling back to `DKutzen22/pharos` if no release tag is matched).
   3. Builds a signed `~/Applications/Pharos.app` bundle using `osacompile` with `Contents/Resources/launch_pharos.sh`, sets `CFBundleIdentifier` to `org.kutzen.pharos` and `LSUIElement` to `true`, strips `com.apple.quarantine`, ad-hoc codesigns the bundle, and registers it with LaunchServices (`lsregister`).
   4. Launches `Pharos.app` on `http://127.0.0.1:3838` (configurable via `PHAROS_PORT`) with `auto_shutdown = TRUE`.
@@ -80,6 +86,8 @@ Build and run the container, persisting `/data` for the SQLite database:
 docker build -t pharos .
 docker run -p 3838:3838 -v pharos_data:/data pharos
 ```
+
+Once the container is running, open your web browser and go to **`http://127.0.0.1:3838`** (or `http://localhost:3838`).
 
 ## PHANTOM & Reference Databases
 

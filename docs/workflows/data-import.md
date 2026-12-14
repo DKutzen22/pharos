@@ -21,14 +21,14 @@ Under the hood, `ingest_phantom_dir()` parses:
 - Per-tool annotations from Pharokka, Phold, and Phynteny (including `phynteny.gbk` via `parse_phynteny_gbk_map()`).
 - Raw multi-tool metrics into `cds_evidence` (`.build_cds_evidence_for_isolate()`), enabling the Dynamic Multi-Tool Consensus engine.
 - Biosafety screening hits (CARD, VFDB, DefenseFinder, Anti-CRISPR) into `safety_flags`.
-- Sliding-window GC content and GC skew into `gc_tracks`.
+- Sliding-window GC content and GC skew (strand asymmetry `(G - C) / (G + C)`) into `gc_tracks`.
 
 ## 2. Local FASTA & GenBank Batch Import
 
 Open **Import & Pipelines → Upload FASTA / GenBank**:
 
 - **FASTA Genomes (Batch or Single):** Provide a folder path containing `.fasta`, `.fa`, or `.fna` files, or upload one or more `.fasta`/`.fa`/`.fna`/`.fas` files directly. Unannotated FASTAs can be stored in the catalog and later sent to the PHANTOM runner.
-- **Annotated GenBank (`.gbk` / `.gbff` / `.gb`):** Provide a folder path or upload files. `parse_genbank_record()` extracts `locus_tag`, coordinates, strand, partial/origin-wrapped flags, nucleotide/amino-acid sequences, product annotations, and sliding-window GC tracks.
+- **Annotated GenBank (`.gbk` / `.gbff` / `.gb`):** Provide a folder path or upload files. `parse_genbank_record()` extracts `locus_tag`, coordinates, strand, partial/origin-wrapped flags (for genes that cross position `0` on circular genomes), nucleotide/amino-acid sequences, product annotations, and sliding-window GC tracks.
 
 ## 3. Fetch from NCBI Entrez
 

@@ -10,7 +10,7 @@ Instead of locking phage genomes to a single static annotation at import time, P
 
 ## 9-State Priority Cascade
 
-`resolve_cds_consensus()` evaluates each CDS against the following deterministic priority cascade (from highest priority `1` to lowest `9`):
+When multiple annotation tools inspect the same gene, they can agree, disagree, or only one tool may find a match. `resolve_cds_consensus()` resolves this using a **9-state priority cascade**—an ordered 9-step rule list from highest priority (`1`, manual curations and safety flags) down to lowest (`9`, uncharacterized "dark matter"):
 
 ```mermaid
 flowchart TD
@@ -44,8 +44,8 @@ In **Phage Catalog → View Features Table**, the **Dynamic Multi-Tool Consensus
 
 | Parameter | Balanced (Default) | Strict | Exploratory |
 | :--- | :---: | :---: | :---: |
-| `pk_max_evalue` (Pharokka E-value) | `1e-10` | `1e-15` | `1e-5` |
-| `pk_min_qcov` (Pharokka Min qCov %) | `70.0` | `85.0` | `50.0` |
+| `pk_max_evalue` (Pharokka E-value; smaller = stricter) | `1e-10` | `1e-15` | `1e-5` |
+| `pk_min_qcov` (Pharokka Min qCov %; % of query protein aligned) | `70.0` | `85.0` | `50.0` |
 | `pk_high_pident` (Pharokka High % ID) | `35.0` | `50.0` | `25.0` |
 | `ph_allowed_tiers` (Phold Confidence) | `high`, `medium` | `high` | `high`, `medium` |
 | `py_min_conf` (Phynteny Min Conf) | `0.80` | `0.92` | `0.65` |

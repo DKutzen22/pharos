@@ -54,3 +54,16 @@ The top navigation bar (`inst/app/ui.R`) provides five primary panels plus **Upd
 1. Switch to **Phage Catalog**, select an isolate row, and click **View Features Table** (or **View in Genome Map**).
 2. In the Features view, adjust the **Dynamic Multi-Tool Consensus** preset (`Balanced`, `Strict`, `Exploratory`) or threshold sliders and click status chips (`Concordant`, `Rescued`, `Conflicts`, `Safety Flags`, `Dark Matter`) to triage CDS calls.
 3. Click a feature and choose **Inspect Feature** to open the **Protein Inspector** with tabs for **Annotation Consensus**, **3D Structure**, **Alternative Starts & RBS**, **BLAST & Curation**, **Sequences**, **Dynamic Consensus**, and **Annotation History**.
+
+## Key Terms (Plain-Language Glossary)
+
+If you are new to phage genomics or Pharos, here is a quick guide to terms you will see across the workbench:
+
+- **PHROG** (*Prokaryotic Virus Remote Homologous Groups*): A curated catalog of phage protein families grouped into 10 functional categories (e.g., head and packaging, tail, lysis, DNA metabolism).
+- **E-value** (*Expect value*): How many database matches this strong you would expect by random chance. Smaller numbers (such as `1e-10`) mean a more reliable match.
+- **qCov %** (*Query Coverage %*): The percentage of your protein's length that aligns to a database hit. Higher values mean the match covers most of the gene, not just a short domain.
+- **pLDDT** (*predicted Local Distance Difference Test*, `0`–`100`): A per-residue confidence score for 3D protein models (AlphaFold/ESMFold); values above `70`–`90` indicate higher structural confidence.
+- **GC Skew**: A measure of strand asymmetry between guanine (`G`) and cytosine (`C`), calculated as `(G - C) / (G + C)`, often used to spot replication origins or strand switches.
+- **Shine-Dalgarno RBS** (*Ribosome Binding Site*): A short purine-rich motif (e.g., `AGGAGG`) just upstream of a start codon where the ribosome binds to initiate translation.
+- **Origin-wrapping**: In circular phage genomes, a gene that crosses the artificial cut point (`position 0` / contig end) so its start is near the end of the sequence and its stop is near the beginning.
+- **9-state priority cascade**: Pharos's ordered 9-step rule list (from manual curation and safety flags down to sequence, 3D structure, synteny, and unknown/"dark matter") that chooses the best annotation for each gene.

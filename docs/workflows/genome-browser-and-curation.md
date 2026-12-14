@@ -17,8 +17,8 @@ Open the **Genome Map** tab and select an isolate from the top toolbar:
   - **Publication Plot (`ggplot2`):** Static `gggenes::geom_gene_arrow` linear map (`plot_linear_genome()`) with a **Genomic Window (bp)** range slider and optional stacked **Sliding-Window GC Content (%)** and **GC Skew** panels.
 - **Coloring & Circular Layout:**
   - Color features by **Functional Category (PHROG)**, **Strand (+ / -)**, or **Feature Type**.
-  - **Circular Genome Layout:** Choose **Split Spanning Features** (`mode = "split"` in `normalize_circular_coordinates()`, splitting origin-wrapping genes into `_part1` and `_part2`) or **Linear Continuous** (`mode = "virtual_linear"`).
-- **Sequence Metrics & GeneMarkS:** Toggle **GC Content (%)**, **GC Skew ((G-C)/(G+C))**, and **GeneMarkS** overlays (when predictions have been imported for the isolate).
+  - **Circular Genome Layout:** Choose **Split Spanning Features** (`mode = "split"` in `normalize_circular_coordinates()`, splitting origin-wrapping genes—genes that cross the `0`/end boundary of a circular genome—into `_part1` and `_part2`) or **Linear Continuous** (`mode = "virtual_linear"`).
+- **Sequence Metrics & GeneMarkS:** Toggle **GC Content (%)**, **GC Skew ((G-C)/(G+C))** (strand asymmetry between G and C bases), and **GeneMarkS** overlays (when predictions have been imported for the isolate).
 
 :::note[Dynamic consensus styling on tracks]
 When consensus status is present, `LOW_FOLD_SYNTENY` and `RESCUED_SYNTENY` features render with reduced opacity (`0.65`) and dashed borders (in `ggplot2`), `DARK_MATTER` renders at `0.45`–`0.50` opacity, `SAFETY_OVERRIDE` features are outlined in red (`#dc2626`), and `CONFLICT` features are outlined in amber (`#d97706`).
@@ -48,10 +48,10 @@ Renders interactive 3D protein structures via `pdbe-molstar@3.12.0` (`resolve_fe
 - **Homologs only (`PDB / AlphaFold / UniProt`)**
 - **De novo folding only (`ESMFold, 20-400 aa`):** Uses `PHAROS_FOLD_ENDPOINT` / `PHAROS_FOLD_CMD` when configured.
 
-Displays mean pLDDT confidence badges (`compute_pdb_mean_plddt()`), a pLDDT color legend, and a **Download `.pdb`/`.cif`** button.
+Displays mean **pLDDT** (*predicted Local Distance Difference Test*, `0`–`100` per-residue structural confidence) badges (`compute_pdb_mean_plddt()`), a pLDDT color legend, and a **Download `.pdb`/`.cif`** button.
 
 ### 3. Alternative Starts & RBS
-Scans in-frame alternative start codons (`ATG`, `GTG`, `TTG` under genetic code Table 11) via `find_alternative_starts()` and detects upstream Shine-Dalgarno ribosome binding site (RBS) motifs and spacer distances via `find_rbs_motif()`. You can promote an alternative start coordinate directly (`curate_feature_start()`), which updates coordinates, `nt_seq`, and `aa_seq` in SQLite and records an `alt_start` snapshot.
+Scans in-frame alternative start codons (`ATG`, `GTG`, `TTG` under genetic code Table 11) via `find_alternative_starts()` and detects upstream **Shine-Dalgarno RBS** (*Ribosome Binding Site*—a short purine-rich motif where the ribosome attaches to start translation) motifs and spacer distances via `find_rbs_motif()`. You can promote an alternative start coordinate directly (`curate_feature_start()`), which updates coordinates, `nt_seq`, and `aa_seq` in SQLite and records an `alt_start` snapshot.
 
 ### 4. BLAST & Curation
 Runs remote NCBI QBlast (`run_ncbi_blast()`) directly from the inspector:

@@ -12,6 +12,10 @@ Pharos includes a built-in asynchronous pipeline orchestrator (`R/pipeline_runne
 
 When launching a job (`start_phantom_job()`), you can select both an **Execution Environment** (`local`, `slurm`, `k8s`) and a **PHANTOM Backend**:
 
+:::tip[Recommended for beginners: leave Backend on `auto`]
+If you are running Pharos on your own computer, leave **Execution Environment** on `local` and **PHANTOM Backend** on `auto`. Pharos will automatically pick the best available runner (`wsl`, `docker`, or `local` on Windows; `local` or `docker` on macOS/Linux) without extra configuration.
+:::
+
 | Backend | Detection & Execution Details | Optional Settings |
 | :--- | :--- | :--- |
 | `auto` | Probes `wsl`, `docker`, `local` on Windows; `local`, `docker` on Unix | — |
@@ -31,16 +35,16 @@ When launching a job (`start_phantom_job()`), you can select both an **Execution
 
 Before launching, open **PHANTOM Pipeline → Parameters** to edit PHANTOM's `config.yaml` (`read_phantom_config()`, `write_phantom_config_settings()`):
 
-- **Pharokka:** Gene predictor (`phanotate`, `prodigal`, `prodigal-gv`, `pyrodigal-rv`, `genbank`), genetic code (`11` or `4`), PHROG HMM E-value cutoff (`1e-05`), terminase (`terL`) orientation (`pos`, `neg`, `none`), metagenomic mode, and multi-contig splitting.
+- **Pharokka:** Gene predictor (`phanotate`, `prodigal`, `prodigal-gv`, `pyrodigal-rv`, `genbank`), genetic code (`1`–`25` supported by PHANTOM's `config_schema.py`, default `11` for Standard Bacterial/Archaeal/Viral; the Pharos UI dropdown exposes `11` and `4`), PHROG (phage protein family) HMM E-value cutoff (`1e-05`, where smaller E-values mean stricter matches), terminase (`terL`) orientation (`pos`, `neg`, `none`), metagenomic mode, and multi-contig splitting.
 - **Phold:** Foldseek E-value cutoff (`1e-03`), minimum bitscore (`50.0`), and Foldseek search sensitivity (`0.1`–`1.0`, default `0.6`).
-- **Phynteny:** Minimum Transformer confidence cutoff (`0.0`–`1.0`, default `0.20`) and model category weights (`all`).
+- **Phynteny:** Minimum Transformer confidence cutoff (`0.0`–`1.0`; PHANTOM's `config_schema.py` default is `0.5`, while Pharos's UI slider initializes at `0.20` for exploratory recall) and model category weights (`all`).
 - **QC & Safety:** CheckV minimum contig length (`1000` bp), CARD AMR screening, and VFDB virulence factor screening.
 
 Click **Save Parameters** to persist changes or **Reset to Defaults** to restore defaults.
 
 ## Detached Execution & Re-Attachment
 
-PHANTOM jobs are launched via `processx::process$new(..., cleanup = FALSE, cleanup_tree = FALSE)` so they continue running even if you close the browser or restart Pharos.
+PHANTOM jobs are launched in the background ("detached" via `processx::process$new(..., cleanup = FALSE, cleanup_tree = FALSE)`), which means they keep running even if you close your browser tab or restart Pharos.
 
 ```mermaid
 flowchart LR
