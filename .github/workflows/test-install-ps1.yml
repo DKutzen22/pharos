@@ -79,8 +79,10 @@ jobs:
           & $rscript -e 'stopifnot(requireNamespace("pharos", quietly = TRUE)); cat("Installed pharos:", as.character(packageVersion("pharos")), "\n")'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          # Boot Shiny headless and verify HTTP response
-          $proc = Start-Process -FilePath $rscript -ArgumentList "-e", "pharos::run_pharos_app(port = 3838L, launch.browser = FALSE, auto_shutdown = TRUE)" -PassThru -NoNewWindow
+          # Boot Shiny headless via temp .R file and verify HTTP response
+          $bootScript = [IO.Path]::ChangeExtension([IO.Path]::GetTempFileName(), ".R")
+          Set-Content -Path $bootScript -Value "pharos::run_pharos_app(port = 3838L, launch.browser = FALSE, auto_shutdown = TRUE)" -Encoding UTF8
+          $proc = Start-Process -FilePath $rscript -ArgumentList "`"$bootScript`"" -PassThru -NoNewWindow
           $ready = $false
           try {
             for ($i = 0; $i -lt 60; $i++) {
@@ -96,4 +98,5 @@ jobs:
             if (-not $ready) { throw "Pharos Shiny server failed to respond on http://127.0.0.1:3838" }
           } finally {
             if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+            Remove-Item -Path $bootScript -Force -ErrorAction SilentlyContinue
           }

@@ -93,8 +93,8 @@ jobs:
           if [ -n "${SHADOW_PATH:-}" ]; then
             export PATH="$SHADOW_PATH"
           fi
-          # Unset setup-r@v2 overrides so user-default CRAN/pak behavior is tested
-          unset RSPM RENV_CONFIG_REPOS_OVERRIDE R_LIBS_USER
+          # Unset setup-r@v2 repo overrides so user-default CRAN/pak behavior is tested
+          unset RSPM RENV_CONFIG_REPOS_OVERRIDE
           if [ "${{ matrix.expect_fail }}" = "true" ]; then
             OUT="$(bash scripts/install_pharos.sh --no-launch 2>&1)" && {
               echo "Expected failure when neither R nor Homebrew is available, but script exited 0"
@@ -127,7 +127,8 @@ jobs:
             printf '#!/bin/sh\nexit 0\n' > "$MOCK_BIN/open"
             chmod +x "$MOCK_BIN/open"
             PATH="$MOCK_BIN:$PATH" bash "$APP_DIR/Contents/Resources/launch_pharos.sh"
-            curl -sf --max-time 5 http://127.0.0.1:3838 | grep -q "Pharos"
+            BODY="$(curl -sf --max-time 5 http://127.0.0.1:3838)"
+            echo "$BODY" | grep -q "Pharos"
             pkill -f "pharos::run_pharos_app" || true
           else
             DESKTOP_FILE="$HOME/.local/share/applications/pharos.desktop"
@@ -139,7 +140,7 @@ jobs:
             APP_PID=$!
             READY=0
             for _ in $(seq 1 60); do
-              if curl -sf --max-time 1 http://127.0.0.1:3838 | grep -q "Pharos"; then
+              if BODY="$(curl -sf --max-time 1 http://127.0.0.1:3838 2>/dev/null)" && echo "$BODY" | grep -q "Pharos"; then
                 READY=1
                 break
               fi
