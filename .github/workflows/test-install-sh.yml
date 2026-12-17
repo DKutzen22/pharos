@@ -1,0 +1,118 @@
+name: Test install_pharos.sh
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/install_pharos.sh"
+      - ".github/workflows/test-install-sh.yml"
+  pull_request:
+    paths:
+      - "scripts/install_pharos.sh"
+      - ".github/workflows/test-install-sh.yml"
+  workflow_dispatch:
+
+jobs:
+  test-install-sh:
+    name: ${{ matrix.os }} (${{ matrix.scenario }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS latest (Apple Silicon arm64)
+          - os: macos-latest
+            scenario: with-r-and-brew
+            has_r: "true"
+            has_brew: "true"
+            expect_fail: "false"
+          - os: macos-latest
+            scenario: without-r-with-brew
+            has_r: "false"
+            has_brew: "true"
+            expect_fail: "false"
+          - os: macos-latest
+            scenario: without-r-without-brew
+            has_r: "false"
+            has_brew: "false"
+            expect_fail: "true"
+          # Linux latest (x64 & ARM64)
+          - os: ubuntu-latest
+            scenario: without-r
+            has_r: "false"
+            has_brew: "false"
+            expect_fail: "false"
+          - os: ubuntu-latest
+            scenario: with-r
+            has_r: "true"
+            has_brew: "false"
+            expect_fail: "false"
+          - os: ubuntu-24.04-arm
+            scenario: without-r
+            has_r: "false"
+            has_brew: "false"
+            expect_fail: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Syntax check install_pharos.sh
+        shell: bash
+        run: bash -n scripts/install_pharos.sh
+
+      - name: Pre-install R when scenario requires it
+        if: matrix.has_r == 'true'
+        uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - name: Prepare PATH / clean runner state
+        shell: bash
+        run: |
+          if [ "${{ matrix.has_r }}" = "false" ]; then
+            if [ "${{ runner.os }}" = "macOS" ]; then
+              sudo rm -rf /Library/Frameworks/R.framework /usr/local/bin/R /usr/local/bin/Rscript /opt/homebrew/bin/R /opt/homebrew/bin/Rscript || true
+            else
+              sudo apt-get remove -y r-base r-base-core || true
+            fi
+          fi
+          if [ "${{ matrix.has_brew }}" = "false" ] && [ "${{ runner.os }}" = "macOS" ]; then
+            mkdir -p "$RUNNER_TEMP/empty_bin"
+            # Shadow brew while keeping standard system utilities
+            for cmd in bash mkdir rm mktemp cp chmod touch cat grep sed awk tr tail sort ls env tee curl nc open osascript codesign xattr xcrun xcode-select; do
+              p="$(command -v "$cmd" 2>/dev/null || true)"
+              [ -n "$p" ] && ln -sf "$p" "$RUNNER_TEMP/empty_bin/$cmd"
+            done
+            echo "SHADOW_PATH=$RUNNER_TEMP/empty_bin" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run install_pharos.sh --no-launch
+        shell: bash
+        run: |
+          if [ -n "${SHADOW_PATH:-}" ]; then
+            export PATH="$SHADOW_PATH"
+          fi
+          if [ "${{ matrix.expect_fail }}" = "true" ]; then
+            if bash scripts/install_pharos.sh --no-launch; then
+              echo "Expected failure when neither R nor Homebrew is available, but script exited 0"
+              exit 1
+            fi
+            echo "Cleanly exited non-zero as expected when R and Homebrew are missing."
+          else
+            bash scripts/install_pharos.sh --no-launch
+          fi
+
+      - name: Verify installed package and launcher
+        if: matrix.expect_fail == 'false'
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            export PATH="/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/R.framework/Resources/bin:$PATH"
+            test -d "$HOME/Applications/Pharos.app"
+            test -x "$HOME/Applications/Pharos.app/Contents/Resources/launch_pharos.sh"
+            test -f "$HOME/Library/Logs/pharos-install.log"
+          else
+            test -f "$HOME/.local/share/applications/pharos.desktop"
+          fi
+          Rscript -e 'stopifnot(requireNamespace("pharos", quietly = TRUE)); cat("Installed pharos:", as.character(packageVersion("pharos")), "\n")'

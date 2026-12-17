@@ -387,6 +387,16 @@ ingest_phantom_dir <- function(run_dir) {
     organism <- paste("Phage isolate", iso_name)
     parsed_gbk <- NULL
 
+    # Read pharos_manifest.json when present for deterministic artifact resolution
+    manifest_file <- file.path(iso_dir, "pharos_manifest.json")
+    manifest_arts <- list()
+    if (file.exists(manifest_file)) {
+      m_json <- tryCatch(jsonlite::fromJSON(manifest_file, simplifyVector = TRUE), error = function(e) NULL)
+      if (is.list(m_json) && is.list(m_json$artifacts)) {
+        manifest_arts <- m_json$artifacts
+      }
+    }
+
     # Check for pharokka.gbk first
     gbk_file <- file.path(iso_dir, "pharokka", "pharokka.gbk")
     if (file.exists(gbk_file)) {
@@ -412,6 +422,25 @@ ingest_phantom_dir <- function(run_dir) {
         if ("length" %in% colnames(d_df)) length_bp <- as.integer(d_df$length[1])
         if ("gc_perc" %in% colnames(d_df)) gc_content <- as.numeric(d_df$gc_perc[1])
         if ("contig" %in% colnames(d_df) && nzchar(d_df$contig[1])) iso_name <- d_df$contig[1]
+      }
+    }
+
+    # Fallback to seqkit.tsv when pharokka outputs are absent (e.g., qc-only runs)
+    seqkit_file <- if (!is.null(manifest_arts$qc_summary)) {
+      file.path(iso_dir, manifest_arts$qc_summary)
+    } else {
+      file.path(iso_dir, "seqkit", "seqkit.tsv")
+    }
+    if (file.exists(seqkit_file) && length_bp == 50000L) {
+      sq_df <- tryCatch(utils::read.delim(seqkit_file, stringsAsFactors = FALSE, check.names = FALSE), error = function(e) NULL)
+      if (!is.null(sq_df) && nrow(sq_df) > 0) {
+        if ("sum_len" %in% colnames(sq_df) && !is.na(suppressWarnings(as.integer(sq_df$sum_len[1])))) {
+          length_bp <- as.integer(sq_df$sum_len[1])
+        }
+        if ("GC(%)" %in% colnames(sq_df) && !is.na(suppressWarnings(as.numeric(sq_df[["GC(%)"]][1])))) {
+          gc_val <- as.numeric(sq_df[["GC(%)"]][1])
+          gc_content <- if (gc_val > 1) gc_val / 100 else gc_val
+        }
       }
     }
 
@@ -853,10 +882,21 @@ ingest_phantom_dir <- function(run_dir) {
     }
 
     # 6. Parse DefenseFinder outputs if present
-    def_genes_file <- list.files(file.path(iso_dir, "defense_finder"), pattern = "defense_finder_genes\\.tsv$", full.names = TRUE)
+    def_genes_file <- if (!is.null(manifest_arts$defense_genes)) {
+      file.path(iso_dir, manifest_arts$defense_genes)
+    } else {
+      list.files(file.path(iso_dir, "defense_finder"), pattern = "defense_finder_genes\\.tsv$", full.names = TRUE)
+    }
+    def_sys_file <- if (!is.null(manifest_arts$defense_systems)) {
+      file.path(iso_dir, manifest_arts$defense_systems)
+    } else {
+      list.files(file.path(iso_dir, "defense_finder"), pattern = "defense_finder_systems\\.tsv$", full.names = TRUE)
+    }
+    added_def <- FALSE
     if (length(def_genes_file) > 0 && file.exists(def_genes_file[1])) {
       def_df <- tryCatch(utils::read.delim(def_genes_file[1], stringsAsFactors = FALSE), error = function(e) NULL)
       if (!is.null(def_df) && nrow(def_df) > 0 && "type" %in% colnames(def_df)) {
+        added_def <- TRUE
         all_safety[[length(all_safety) + 1]] <- data.frame(
           phage_id = iso_name,
           flag_type = "defense_system",
@@ -870,6 +910,87 @@ ingest_phantom_dir <- function(run_dir) {
           description = paste("Antiviral defense system:", def_df$type, def_df$subtype),
           stringsAsFactors = FALSE
         )
+      }
+    }
+    if (!added_def && length(def_sys_file) > 0 && file.exists(def_sys_file[1])) {
+      sys_df <- tryCatch(utils::read.delim(def_sys_file[1], stringsAsFactors = FALSE), error = function(e) NULL)
+      if (!is.null(sys_df) && nrow(sys_df) > 0 && "type" %in% colnames(sys_df)) {
+        all_safety[[length(all_safety) + 1]] <- data.frame(
+          phage_id = iso_name,
+          flag_type = "defense_system",
+          severity = "info",
+          gene_name = if ("sys_id" %in% colnames(sys_df)) sys_df$sys_id else iso_name,
+          database_source = "DefenseFinder",
+          hit_accession = if ("sys_id" %in% colnames(sys_df)) sys_df$sys_id else NA_character_,
+          identity_pct = NA_real_,
+          coverage_pct = NA_real_,
+          evalue = NA_real_,
+          description = paste("Antiviral defense system:", sys_df$type, if ("subtype" %in% colnames(sys_df)) sys_df$subtype else ""),
+          stringsAsFactors = FALSE
+        )
+      }
+    }
+
+    # 6b. Parse BACPHLIP lifestyle predictions if present
+    bacphlip_file <- if (!is.null(manifest_arts$bacphlip)) {
+      file.path(iso_dir, manifest_arts$bacphlip)
+    } else {
+      list.files(file.path(iso_dir, "bacphlip"), pattern = "\\.bacphlip$", full.names = TRUE)
+    }
+    if (length(bacphlip_file) > 0 && file.exists(bacphlip_file[1])) {
+      bp_df <- tryCatch(utils::read.delim(bacphlip_file[1], stringsAsFactors = FALSE), error = function(e) NULL)
+      if (!is.null(bp_df) && nrow(bp_df) > 0) {
+        vir_prob <- if ("Virulent" %in% colnames(bp_df)) suppressWarnings(as.numeric(bp_df$Virulent[1])) else NA_real_
+        tmp_prob <- if ("Temperate" %in% colnames(bp_df)) suppressWarnings(as.numeric(bp_df$Temperate[1])) else NA_real_
+        if (!is.na(vir_prob) || !is.na(tmp_prob)) {
+          lifestyle_lbl <- if (!is.na(tmp_prob) && (is.na(vir_prob) || tmp_prob >= vir_prob)) "Temperate" else "Virulent"
+          bp_note <- sprintf("[BACPHLIP] Lifestyle: %s (Virulent=%.2f, Temperate=%.2f)",
+                             lifestyle_lbl, ifelse(is.na(vir_prob), 0, vir_prob), ifelse(is.na(tmp_prob), 0, tmp_prob))
+          p_idx <- length(all_phages)
+          if (p_idx > 0) {
+            cur_n <- all_phages[[p_idx]]$notes
+            all_phages[[p_idx]]$notes <- if (is.na(cur_n) || !nzchar(cur_n)) bp_note else paste(cur_n, bp_note, sep = "\n")
+          }
+          if (identical(lifestyle_lbl, "Temperate")) {
+            all_safety[[length(all_safety) + 1]] <- data.frame(
+              phage_id = iso_name,
+              flag_type = "temperate_lifestyle",
+              severity = "warning",
+              gene_name = iso_name,
+              database_source = "BACPHLIP",
+              hit_accession = NA_character_,
+              identity_pct = NA_real_,
+              coverage_pct = NA_real_,
+              evalue = NA_real_,
+              description = bp_note,
+              stringsAsFactors = FALSE
+            )
+          }
+        }
+      }
+    }
+
+    # 6c. Parse viralVerify contig classification if present
+    vv_file <- if (!is.null(manifest_arts$viral_verify)) {
+      file.path(iso_dir, manifest_arts$viral_verify)
+    } else {
+      list.files(file.path(iso_dir, "viral_verify"), pattern = "_result_table\\.csv$", full.names = TRUE)
+    }
+    if (length(vv_file) > 0 && file.exists(vv_file[1])) {
+      vv_df <- tryCatch(utils::read.csv(vv_file[1], stringsAsFactors = FALSE), error = function(e) NULL)
+      if (!is.null(vv_df) && nrow(vv_df) > 0 && "Prediction" %in% colnames(vv_df)) {
+        vv_pred <- as.character(vv_df$Prediction[1])
+        vv_score <- if ("Score" %in% colnames(vv_df)) suppressWarnings(as.numeric(vv_df$Score[1])) else NA_real_
+        vv_note <- if (!is.na(vv_score)) {
+          sprintf("[viralVerify] Prediction: %s (Score=%.2f)", vv_pred, vv_score)
+        } else {
+          sprintf("[viralVerify] Prediction: %s", vv_pred)
+        }
+        p_idx <- length(all_phages)
+        if (p_idx > 0) {
+          cur_n <- all_phages[[p_idx]]$notes
+          all_phages[[p_idx]]$notes <- if (is.na(cur_n) || !nzchar(cur_n)) vv_note else paste(cur_n, vv_note, sep = "\n")
+        }
       }
     }
 

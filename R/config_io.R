@@ -142,8 +142,17 @@ get_default_phantom_settings <- function() {
         structures = TRUE
       ),
       phynteny = list(
-        confidence_threshold = 0.20,
+        confidence_threshold = 0.50,
         model_category = "all"
+      ),
+      qc = list(
+        seqkit = TRUE,
+        checkv = TRUE,
+        viral_verify = TRUE
+      ),
+      safety = list(
+        bacphlip = TRUE,
+        defense_finder = TRUE
       ),
       qc_safety = list(
         checkv_min_length = 1000L,

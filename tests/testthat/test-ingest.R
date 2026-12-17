@@ -426,3 +426,56 @@ testthat::test_that("ingest_phantom_dir ignores logs and hidden directories", {
   parsed <- ingest_phantom_dir(tmp_run)
   testthat::expect_equal(parsed$phages$phage_id, "363")
 })
+
+testthat::test_that("ingest_phantom_dir parses pharos_manifest.json, seqkit, bacphlip, and viralVerify", {
+  tmp_run <- tempfile("phantom_full_tools_")
+  iso_dir <- file.path(tmp_run, "364")
+  dir.create(file.path(iso_dir, "seqkit"), recursive = TRUE)
+  dir.create(file.path(iso_dir, "bacphlip"), recursive = TRUE)
+  dir.create(file.path(iso_dir, "viral_verify"), recursive = TRUE)
+  dir.create(file.path(iso_dir, "defense_finder"), recursive = TRUE)
+  on.exit(unlink(tmp_run, recursive = TRUE), add = TRUE)
+
+  writeLines(
+    c("file\tformat\ttype\tnum_seqs\tsum_len\tmin_len\tavg_len\tmax_len\tGC(%)",
+      "364.fasta\tFASTA\tDNA\t1\t42123\t42123\t42123\t42123\t48.5"),
+    file.path(iso_dir, "seqkit", "seqkit.tsv")
+  )
+  writeLines(
+    c("\tVirulent\tTemperate", "364\t0.15\t0.85"),
+    file.path(iso_dir, "bacphlip", "364.fasta.bacphlip")
+  )
+  writeLines(
+    c("Contig name,Circular,Length,Prediction,Score", "364,No,42123,Virus,41.2"),
+    file.path(iso_dir, "viral_verify", "364_result_table.csv")
+  )
+  writeLines(
+    c("sys_id\ttype\tsubtype\tactivity\tsys_beg\tsys_end",
+      "364_RM_1\tRM\tRM_Type_I\tDefense\t364_1\t364_3"),
+    file.path(iso_dir, "defense_finder", "defense_finder_systems.tsv")
+  )
+  jsonlite::write_json(
+    list(
+      version = "1.1",
+      sample_id = "364",
+      pipeline_status = "completed",
+      artifacts = list(
+        qc_summary = "seqkit/seqkit.tsv",
+        bacphlip = "bacphlip/364.fasta.bacphlip",
+        viral_verify = "viral_verify/364_result_table.csv",
+        defense_systems = "defense_finder/defense_finder_systems.tsv"
+      )
+    ),
+    file.path(iso_dir, "pharos_manifest.json"),
+    auto_unbox = TRUE
+  )
+
+  parsed <- ingest_phantom_dir(tmp_run)
+  testthat::expect_equal(parsed$phages$phage_id[1], "364")
+  testthat::expect_equal(parsed$phages$length_bp[1], 42123L)
+  testthat::expect_equal(parsed$phages$gc_content[1], 0.485, tolerance = 1e-4)
+  testthat::expect_true(grepl("\\[BACPHLIP\\] Lifestyle: Temperate", parsed$phages$notes[1]))
+  testthat::expect_true(grepl("\\[viralVerify\\] Prediction: Virus", parsed$phages$notes[1]))
+  testthat::expect_true("temperate_lifestyle" %in% parsed$safety_flags$flag_type)
+  testthat::expect_true("defense_system" %in% parsed$safety_flags$flag_type)
+})

@@ -808,7 +808,7 @@ start_phantom_job <- function(isolate_id,
                               cores = 4,
                               device = "auto",
                               executor = c("local", "slurm", "k8s"),
-                              program = c("all", "phold_phynteny", "pharokka", "phold", "phynteny"),
+                              program = c("all", "phold_phynteny", "pharokka", "phold", "phynteny", "qc", "safety"),
                               backend = c("auto", "local", "wsl", "docker", "ssh"),
                               backend_opts = list()) {
   executor <- match.arg(executor)

@@ -13,7 +13,7 @@ test_that("read_phantom_config returns valid default settings structure", {
   expect_equal(cfg$settings$pharokka$gene_predictor, "phanotate")
   expect_equal(cfg$settings$pharokka$genetic_code, 11)
   expect_equal(cfg$settings$phold$evalue, 0.001)
-  expect_equal(cfg$settings$phynteny$confidence_threshold, 0.20)
+  expect_equal(cfg$settings$phynteny$confidence_threshold, 0.50)
   unlink(tmp_empty)
 })
 

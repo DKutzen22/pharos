@@ -66,12 +66,15 @@ mod_ingest_ui <- function(id) {
                   ns("pipeline_program"),
                   "Target Workflow Scope",
                   choices = c(
-                    "Full Pipeline (Phold + Phynteny + Safety)" = "phold_phynteny",
+                    "All Enabled Stages (Annotation + QC + Safety)" = "all",
+                    "Annotation + Synteny (Pharokka + Phold + Phynteny)" = "phold_phynteny",
                     "Pharokka Only (Fast Baseline)" = "pharokka",
                     "Phold Only (3D Structural Homology)" = "phold",
-                    "Phynteny Only (Syntenic Context)" = "phynteny"
+                    "Phynteny Only (Syntenic Context)" = "phynteny",
+                    "QC Only (SeqKit + CheckV + viralVerify)" = "qc",
+                    "Safety Only (BACPHLIP + DefenseFinder)" = "safety"
                   ),
-                  selected = "phold_phynteny",
+                  selected = "all",
                   width = "100%"
                 ),
                 shiny::sliderInput(
@@ -282,7 +285,7 @@ mod_ingest_ui <- function(id) {
                   "Minimum Transformer Confidence Cutoff",
                   min = 0.0,
                   max = 1.0,
-                  value = 0.20,
+                  value = 0.50,
                   step = 0.05,
                   width = "100%"
                 ),
@@ -300,6 +303,34 @@ mod_ingest_ui <- function(id) {
               shiny::tags$h5(class = "text-primary fw-bold", "Quality Control & Biosafety Screening"),
               bslib::layout_columns(
                 col_widths = c(4, 4, 4),
+                shiny::checkboxInput(
+                  ns("cfg_run_seqkit"),
+                  "Run SeqKit (Sequence Stats)",
+                  value = TRUE
+                ),
+                shiny::checkboxInput(
+                  ns("cfg_run_checkv"),
+                  "Run CheckV (Completeness & Quality)",
+                  value = TRUE
+                ),
+                shiny::checkboxInput(
+                  ns("cfg_run_viral_verify"),
+                  "Run viralVerify (Contig Classification)",
+                  value = TRUE
+                )
+              ),
+              bslib::layout_columns(
+                col_widths = c(4, 4, 4),
+                shiny::checkboxInput(
+                  ns("cfg_run_bacphlip"),
+                  "Run BACPHLIP (Lifestyle Prediction)",
+                  value = TRUE
+                ),
+                shiny::checkboxInput(
+                  ns("cfg_run_defense_finder"),
+                  "Run DefenseFinder (Anti-Phage Systems)",
+                  value = TRUE
+                ),
                 shiny::numericInput(
                   ns("cfg_checkv_min_len"),
                   "CheckV Minimum Contig Length (bp)",
@@ -308,7 +339,10 @@ mod_ingest_ui <- function(id) {
                   max = 50000,
                   step = 500,
                   width = "100%"
-                ),
+                )
+              ),
+              bslib::layout_columns(
+                col_widths = c(6, 6),
                 shiny::checkboxInput(
                   ns("cfg_run_card"),
                   "Screen for AMR Genes (CARD)",
@@ -549,6 +583,17 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
         if (!is.null(s$phynteny$model_category)) shiny::updateSelectInput(session, "cfg_phynteny_model", selected = s$phynteny$model_category)
       }
 
+      if (!is.null(s$qc)) {
+        if (!is.null(s$qc$seqkit)) shiny::updateCheckboxInput(session, "cfg_run_seqkit", value = isTRUE(s$qc$seqkit))
+        if (!is.null(s$qc$checkv)) shiny::updateCheckboxInput(session, "cfg_run_checkv", value = isTRUE(s$qc$checkv))
+        if (!is.null(s$qc$viral_verify)) shiny::updateCheckboxInput(session, "cfg_run_viral_verify", value = isTRUE(s$qc$viral_verify))
+      }
+
+      if (!is.null(s$safety)) {
+        if (!is.null(s$safety$bacphlip)) shiny::updateCheckboxInput(session, "cfg_run_bacphlip", value = isTRUE(s$safety$bacphlip))
+        if (!is.null(s$safety$defense_finder)) shiny::updateCheckboxInput(session, "cfg_run_defense_finder", value = isTRUE(s$safety$defense_finder))
+      }
+
       if (!is.null(s$qc_safety)) {
         if (!is.null(s$qc_safety$checkv_min_length)) shiny::updateNumericInput(session, "cfg_checkv_min_len", value = as.integer(s$qc_safety$checkv_min_length))
         if (!is.null(s$qc_safety$run_card_amr)) shiny::updateCheckboxInput(session, "cfg_run_card", value = isTRUE(s$qc_safety$run_card_amr))
@@ -586,6 +631,15 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
           confidence_threshold = as.numeric(input$cfg_phynteny_confidence),
           model_category = input$cfg_phynteny_model
         ),
+        qc = list(
+          seqkit = isTRUE(input$cfg_run_seqkit),
+          checkv = isTRUE(input$cfg_run_checkv),
+          viral_verify = isTRUE(input$cfg_run_viral_verify)
+        ),
+        safety = list(
+          bacphlip = isTRUE(input$cfg_run_bacphlip),
+          defense_finder = isTRUE(input$cfg_run_defense_finder)
+        ),
         qc_safety = list(
           checkv_min_length = as.integer(input$cfg_checkv_min_len),
           defense_finder_workers = 4L,
@@ -622,6 +676,16 @@ mod_ingest_server <- function(id, pool, pipeline_prep = NULL) {
 
       shiny::updateSliderInput(session, "cfg_phynteny_confidence", value = s$phynteny$confidence_threshold)
       shiny::updateSelectInput(session, "cfg_phynteny_model", selected = s$phynteny$model_category)
+
+      if (!is.null(s$qc)) {
+        shiny::updateCheckboxInput(session, "cfg_run_seqkit", value = isTRUE(s$qc$seqkit))
+        shiny::updateCheckboxInput(session, "cfg_run_checkv", value = isTRUE(s$qc$checkv))
+        shiny::updateCheckboxInput(session, "cfg_run_viral_verify", value = isTRUE(s$qc$viral_verify))
+      }
+      if (!is.null(s$safety)) {
+        shiny::updateCheckboxInput(session, "cfg_run_bacphlip", value = isTRUE(s$safety$bacphlip))
+        shiny::updateCheckboxInput(session, "cfg_run_defense_finder", value = isTRUE(s$safety$defense_finder))
+      }
 
       shiny::updateNumericInput(session, "cfg_checkv_min_len", value = s$qc_safety$checkv_min_length)
       shiny::updateCheckboxInput(session, "cfg_run_card", value = s$qc_safety$run_card_amr)
