@@ -159,7 +159,7 @@ tryCatch(
 
   $tmpScript = [IO.Path]::ChangeExtension([IO.Path]::GetTempFileName(), ".R")
   try {
-    Set-Content -Path $tmpScript -Value $InstallExpr -Encoding UTF8
+    [IO.File]::WriteAllText($tmpScript, $InstallExpr, [Text.UTF8Encoding]::new($false))
     & $Rscript --vanilla $tmpScript
     if ($LASTEXITCODE -ne 0) {
       throw "Pharos R package installation failed (exit code $LASTEXITCODE)."
