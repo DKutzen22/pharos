@@ -77,19 +77,38 @@ try {
   $Rscript = Find-Rscript
   if (-not $Rscript) {
     Write-Host "[Pharos] Rscript.exe not found. Installing R..."
+    $wingetOk = $false
     if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
       winget.exe install -e --id RProject.R --accept-package-agreements --accept-source-agreements
-      if ($LASTEXITCODE -ne 0) {
+      if ($LASTEXITCODE -eq 0) {
+        $wingetOk = $true
+      } else {
         Write-Warning "[Pharos] Machine-wide winget install exited with $LASTEXITCODE; retrying with --scope user..."
         winget.exe install -e --id RProject.R --scope user --accept-package-agreements --accept-source-agreements
-        if ($LASTEXITCODE -ne 0) {
-          throw "winget failed to install R (exit code $LASTEXITCODE). Install R (>= 4.2.0) manually from https://cran.r-project.org/bin/windows/base/"
-        }
+        if ($LASTEXITCODE -eq 0) { $wingetOk = $true }
       }
       Refresh-SessionPath
       $Rscript = Find-Rscript
-    } else {
-      throw "winget.exe not found. Please install R (>= 4.2.0) from https://cran.r-project.org/bin/windows/base/"
+    }
+
+    if (-not $Rscript) {
+      Write-Host "[Pharos] Falling back to official CRAN Windows R installer..."
+      $cranBase = "https://cran.r-project.org/bin/windows/base/"
+      $page = Invoke-WebRequest -Uri $cranBase -UseBasicParsing
+      $exeMatch = [regex]::Match($page.Content, 'href="(R-[0-9\.]+-win\.exe)"')
+      if (-not $exeMatch.Success) {
+        throw "Could not resolve CRAN R Windows installer URL. Install R (>= 4.2.0) manually from $cranBase"
+      }
+      $exeUrl = $cranBase + $exeMatch.Groups[1].Value
+      $exePath = Join-Path $env:TEMP $exeMatch.Groups[1].Value
+      Invoke-WebRequest -Uri $exeUrl -OutFile $exePath -UseBasicParsing
+      $proc = Start-Process -FilePath $exePath -ArgumentList "/VERYSILENT", "/NORESTART", "/CURRENTUSER" -Wait -PassThru
+      Remove-Item -Path $exePath -Force -ErrorAction SilentlyContinue
+      if ($proc.ExitCode -ne 0) {
+        throw "CRAN R installer failed (exit code $($proc.ExitCode)). Install R (>= 4.2.0) manually from $cranBase"
+      }
+      Refresh-SessionPath
+      $Rscript = Find-Rscript
     }
 
     if (-not $Rscript) {

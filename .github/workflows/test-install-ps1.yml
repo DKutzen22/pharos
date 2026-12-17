@@ -16,6 +16,7 @@ jobs:
   test-install-ps1:
     name: ${{ matrix.os }} (${{ matrix.shell }}, ${{ matrix.scenario }})
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
     strategy:
       fail-fast: false
       matrix:

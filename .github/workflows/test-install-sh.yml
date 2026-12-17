@@ -128,7 +128,7 @@ jobs:
             chmod +x "$MOCK_BIN/open"
             PATH="$MOCK_BIN:$PATH" bash "$APP_DIR/Contents/Resources/launch_pharos.sh"
             BODY="$(curl -sf --max-time 5 http://127.0.0.1:3838)"
-            echo "$BODY" | grep -q "Pharos"
+            [[ "$BODY" == *"Pharos"* ]]
             pkill -f "pharos::run_pharos_app" || true
           else
             DESKTOP_FILE="$HOME/.local/share/applications/pharos.desktop"
@@ -140,7 +140,7 @@ jobs:
             APP_PID=$!
             READY=0
             for _ in $(seq 1 60); do
-              if BODY="$(curl -sf --max-time 1 http://127.0.0.1:3838 2>/dev/null)" && echo "$BODY" | grep -q "Pharos"; then
+              if BODY="$(curl -sf --max-time 1 http://127.0.0.1:3838 2>/dev/null)" && [[ "$BODY" == *"Pharos"* ]]; then
                 READY=1
                 break
               fi
