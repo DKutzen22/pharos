@@ -1,5 +1,6 @@
 test_that("read_phantom_config returns valid default settings structure", {
   tmp_empty <- tempfile(fileext = ".yaml")
+  on.exit(unlink(tmp_empty), add = TRUE)
   writeLines("# empty config", tmp_empty)
   cfg <- read_phantom_config(config_path = tmp_empty)
   expect_true(is.list(cfg))
@@ -14,11 +15,11 @@ test_that("read_phantom_config returns valid default settings structure", {
   expect_equal(cfg$settings$pharokka$genetic_code, 11)
   expect_equal(cfg$settings$phold$evalue, 0.001)
   expect_equal(cfg$settings$phynteny$confidence_threshold, 0.50)
-  unlink(tmp_empty)
 })
 
 test_that("write_phantom_config_settings persists updated settings to yaml", {
   tmp_yaml <- tempfile(fileext = ".yaml")
+  on.exit(unlink(tmp_yaml), add = TRUE)
 
   defaults <- get_default_phantom_settings()
   updated_settings <- defaults$settings
@@ -36,6 +37,4 @@ test_that("write_phantom_config_settings persists updated settings to yaml", {
   expect_equal(read_back$settings$pharokka$evalue, 1e-08)
   expect_equal(read_back$settings$phold$evalue, 1e-06)
   expect_equal(read_back$settings$phynteny$confidence_threshold, 0.45)
-
-  unlink(tmp_yaml)
 })

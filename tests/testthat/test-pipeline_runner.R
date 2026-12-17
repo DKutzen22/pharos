@@ -1,6 +1,3 @@
-library(testthat)
-library(pharos)
-
 test_that("start_phantom_job creates valid job structure and staging", {
   tmp_fasta <- tempfile(fileext = ".fasta")
   tmp_root <- tempfile("mock_phantom_")
@@ -159,4 +156,51 @@ test_that("start_phantom_job writes database block to run_config.json and enforc
   expect_equal(cfg_json$database$db_dir, custom_db_dir)
   expect_equal(cfg_json$database$db_version, "v2.0.0")
   expect_equal(cfg_json$database$db_base_url, "https://example.org/phantom-db")
+})
+
+test_that("poll_phantom_job, discover_pending_phantom_jobs, mark_phantom_job_ingested, and summarize_phantom_failure handle re-attached runs", {
+  root_dir <- tempfile("phantom_poll_")
+  run_dir <- file.path(root_dir, "Output", "ISO_POLL")
+  dir.create(file.path(run_dir, "logs", "phold"), recursive = TRUE)
+  on.exit(unlink(root_dir, recursive = TRUE), add = TRUE)
+
+  # 1. Re-attached job with dead PID and manifest status = completed
+  manifest_path <- file.path(run_dir, "pharos_manifest.json")
+  jsonlite::write_json(list(pipeline_status = "completed"), manifest_path, auto_unbox = TRUE)
+  job_meta <- list(
+    job_id = "job_poll_1",
+    isolate_id = "ISO_POLL",
+    pid = 999999L,
+    run_dir = run_dir,
+    log_file = file.path(run_dir, "phantom_execution.log"),
+    events_file = file.path(run_dir, "events.jsonl"),
+    manifest_file = manifest_path,
+    backend = "local",
+    status = "running",
+    ingested = FALSE
+  )
+  meta_path <- file.path(run_dir, "pharos_job.json")
+  jsonlite::write_json(job_meta, meta_path, auto_unbox = TRUE)
+
+  polled <- poll_phantom_job(job_meta)
+  expect_equal(polled$status, "completed")
+
+  # 2. Re-attached job without manifest & error in log -> failed + failure summary
+  unlink(manifest_path)
+  writeLines(c("Building DAG...", "WorkflowError: At least one job failed"), job_meta$log_file)
+  writeLines(c("Line 1", "ValueError: corrupted spiece.model"), file.path(run_dir, "logs", "phold", "ISO_POLL.log"))
+  polled_err <- poll_phantom_job(job_meta)
+  expect_equal(polled_err$status, "failed")
+
+  fail_info <- summarize_phantom_failure(polled_err)
+  expect_true(any(grepl("ValueError: corrupted spiece.model", unlist(fail_info))))
+
+  # 3. discover_pending_phantom_jobs + mark_phantom_job_ingested
+  pending <- discover_pending_phantom_jobs(phantom_root = root_dir)
+  expect_equal(length(pending), 1L)
+  expect_equal(pending[[1]]$isolate_id, "ISO_POLL")
+
+  mark_phantom_job_ingested(pending[[1]])
+  pending_after <- discover_pending_phantom_jobs(phantom_root = root_dir)
+  expect_equal(length(pending_after), 0L)
 })

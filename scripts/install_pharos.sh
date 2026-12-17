@@ -46,8 +46,12 @@ fi
 
 CURRENT_STEP="Initializing"
 
+has_controlling_tty() {
+  [ -r /dev/tty ] && ( : </dev/tty ) 2>/dev/null
+}
+
 run_with_tty() {
-  if [ ! -t 0 ] && [ -r /dev/tty ]; then
+  if [ ! -t 0 ] && has_controlling_tty; then
     "$@" </dev/tty
   else
     "$@"
@@ -58,7 +62,7 @@ run_sudo() {
   if [ "${EUID}" -eq 0 ]; then
     "$@"
   elif command -v sudo >/dev/null 2>&1; then
-    if [ -t 0 ] || [ -r /dev/tty ]; then
+    if [ -t 0 ] || has_controlling_tty; then
       run_with_tty sudo "$@"
     elif sudo -n true 2>/dev/null; then
       sudo -n "$@"
@@ -262,7 +266,7 @@ fi
     pak::pak("'"${REPO}"'@*release", upgrade = FALSE, ask = FALSE),
     error = function(e) {
       msg <- conditionMessage(e)
-      if (grepl("No release|not found|404", msg, ignore.case = TRUE)) {
+      if (grepl("Can.t find any release|No release|not found|404", msg, ignore.case = TRUE)) {
         pak::pak("'"${REPO}"'", upgrade = FALSE, ask = FALSE)
       } else {
         stop(e)

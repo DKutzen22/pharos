@@ -93,7 +93,7 @@ testthat::test_that("db_insert_gene_predictions, query_gene_predictions, and ove
 })
 
 testthat::test_that("ingest_phantom_dir auto-discovers genemarks outputs preferring GFF over LST", {
-  tmp_iso <- file.path(tempdir(), paste0("phantom_gms_", as.integer(Sys.time())))
+  tmp_iso <- tempfile("phantom_gms_")
   dir.create(file.path(tmp_iso, "pharokka"), recursive = TRUE, showWarnings = FALSE)
   dir.create(file.path(tmp_iso, "genemarks"), recursive = TRUE, showWarnings = FALSE)
   on.exit(unlink(tmp_iso, recursive = TRUE), add = TRUE)

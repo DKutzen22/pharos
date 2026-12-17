@@ -263,3 +263,70 @@ testthat::test_that("stream_fasta_export filters by PHROG category, PHROG ID, an
   testthat::expect_equal(length(lines_prod), 4L)
   testthat::expect_true(all(grepl("terminase", lines_prod[c(1, 3)])))
 })
+
+testthat::test_that("export_consensus_tsv, export_phage_to_gff3, export_excel_sheets, and nt/phrog_id FASTA exports work", {
+  pool <- new_test_pool()
+  feats <- data.frame(
+    phage_id = "EXP_1",
+    locus_tag = c("EXP_1_1", "EXP_1_2"),
+    feature_type = "CDS",
+    start_pos = c(1L, 400L),
+    end_pos = c(300L, 700L),
+    strand = c(1L, -1L),
+    nt_seq = c("ATGGCTAGCTAA", "ATGCCCTTTTAG"),
+    aa_seq = c("MAS", "MPF"),
+    stringsAsFactors = FALSE
+  )
+  annots <- data.frame(
+    locus_tag = c("EXP_1_1", "EXP_1_2"),
+    tool_source = "pharokka",
+    product = c("portal protein", "holin"),
+    phrog_id = c("phrog_10", "phrog_20"),
+    phrog_category = c("head and packaging", "lysis"),
+    is_primary = c(1L, 1L),
+    stringsAsFactors = FALSE
+  )
+  seed_test_phage(pool, phage_id = "EXP_1", length_bp = 1000L, features_df = feats, annotations_df = annots)
+
+  # 1. NT FASTA filtered by phrog_id
+  out_fna <- tempfile(fileext = ".fna")
+  on.exit(unlink(out_fna), add = TRUE)
+  stream_fasta_export(pool, "EXP_1", seq_type = "nt", output_file = out_fna, phrog_id = "phrog_20")
+  fna_lines <- readLines(out_fna)
+  testthat::expect_equal(length(fna_lines), 2L)
+  testthat::expect_equal(fna_lines[2], "ATGCCCTTTTAG")
+
+  # 2. GFF3 export
+  out_gff <- tempfile(fileext = ".gff3")
+  on.exit(unlink(out_gff), add = TRUE)
+  export_phage_to_gff3(pool, "EXP_1", output_file = out_gff)
+  gff_lines <- readLines(out_gff)
+  testthat::expect_true(any(grepl("^##gff-version 3", gff_lines)))
+  testthat::expect_true(any(grepl("EXP_1_1", gff_lines)))
+
+  # 3. Consensus TSV export
+  ev <- data.frame(
+    genome_id = "EXP_1", locus_tag = "EXP_1_1", contig = "EXP_1",
+    start = 1L, end = 300L, strand = "+",
+    pk_annot = "portal protein", pk_category = "head and packaging",
+    pk_phrog = "phrog_10", pk_evalue = 1e-20, pk_pident = 50, pk_qcov = 90,
+    pk_card = NA_character_, pk_vfdb = NA_character_, pk_defensefinder = NA_character_, pk_acr = NA_character_,
+    ph_product = NA_character_, ph_function = NA_character_, ph_phrog = NA_character_,
+    ph_annotation_confidence = NA_character_, ph_prostt5_conf = NA_real_,
+    ph_evalue = NA_real_, ph_qcov = NA_real_, ph_tcov = NA_real_,
+    py_function = NA_character_, py_confidence = NA_real_, py_score = NA_real_,
+    stringsAsFactors = FALSE
+  )
+  cons <- resolve_cds_consensus(ev)
+  out_tsv <- tempfile(fileext = ".tsv")
+  on.exit(unlink(out_tsv), add = TRUE)
+  export_consensus_tsv(cons, out_tsv)
+  tsv_df <- utils::read.delim(out_tsv, stringsAsFactors = FALSE)
+  testthat::expect_equal(tsv_df$consensus_status[1], "SEQUENCE_ONLY")
+
+  # 4. Excel export
+  out_xlsx <- tempfile(fileext = ".xlsx")
+  on.exit(unlink(out_xlsx), add = TRUE)
+  export_excel_sheets(list(Phages = query_phage_catalog(pool), Consensus = cons), out_xlsx)
+  testthat::expect_true(file.exists(out_xlsx) && file.info(out_xlsx)$size > 0)
+})

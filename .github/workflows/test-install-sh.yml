@@ -80,7 +80,7 @@ jobs:
           if [ "${{ matrix.has_brew }}" = "false" ] && [ "${{ runner.os }}" = "macOS" ]; then
             mkdir -p "$RUNNER_TEMP/empty_bin"
             # Shadow brew while keeping standard system utilities
-            for cmd in bash mkdir rm mktemp cp chmod touch cat grep sed awk tr tail sort ls env tee curl nc open osascript codesign xattr xcrun xcode-select; do
+            for cmd in bash uname dirname basename id mkdir rm mktemp cp chmod touch cat grep sed awk tr tail sort ls env tee curl nc open osascript codesign xattr xcrun xcode-select; do
               p="$(command -v "$cmd" 2>/dev/null || true)"
               [ -n "$p" ] && ln -sf "$p" "$RUNNER_TEMP/empty_bin/$cmd"
             done
@@ -93,26 +93,59 @@ jobs:
           if [ -n "${SHADOW_PATH:-}" ]; then
             export PATH="$SHADOW_PATH"
           fi
+          # Unset setup-r@v2 overrides so user-default CRAN/pak behavior is tested
+          unset RSPM RENV_CONFIG_REPOS_OVERRIDE R_LIBS_USER
           if [ "${{ matrix.expect_fail }}" = "true" ]; then
-            if bash scripts/install_pharos.sh --no-launch; then
+            OUT="$(bash scripts/install_pharos.sh --no-launch 2>&1)" && {
               echo "Expected failure when neither R nor Homebrew is available, but script exited 0"
               exit 1
-            fi
-            echo "Cleanly exited non-zero as expected when R and Homebrew are missing."
+            }
+            echo "$OUT"
+            echo "$OUT" | grep -q "Homebrew is required"
+            echo "Cleanly exited non-zero with Homebrew guidance as expected."
           else
             bash scripts/install_pharos.sh --no-launch
           fi
 
-      - name: Verify installed package and launcher
+      - name: Verify installed package, launcher, and live Shiny boot
         if: matrix.expect_fail == 'false'
         shell: bash
         run: |
           if [ "${{ runner.os }}" = "macOS" ]; then
             export PATH="/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/R.framework/Resources/bin:$PATH"
-            test -d "$HOME/Applications/Pharos.app"
-            test -x "$HOME/Applications/Pharos.app/Contents/Resources/launch_pharos.sh"
+            APP_DIR="$HOME/Applications/Pharos.app"
+            test -d "$APP_DIR"
+            test -x "$APP_DIR/Contents/Resources/launch_pharos.sh"
+            test -f "$APP_DIR/Contents/Resources/Pharos.icns"
             test -f "$HOME/Library/Logs/pharos-install.log"
+            plutil -lint "$APP_DIR/Contents/Info.plist"
+            codesign --verify --verbose "$APP_DIR"
+
+            # Boot Shiny via the installed launcher (avoid opening browser GUI by shadowing open)
+            MOCK_BIN="$RUNNER_TEMP/mock_open"
+            mkdir -p "$MOCK_BIN"
+            printf '#!/bin/sh\nexit 0\n' > "$MOCK_BIN/open"
+            chmod +x "$MOCK_BIN/open"
+            PATH="$MOCK_BIN:$PATH" bash "$APP_DIR/Contents/Resources/launch_pharos.sh"
+            curl -sf --max-time 5 http://127.0.0.1:3838 | grep -q "Pharos"
+            pkill -f "pharos::run_pharos_app" || true
           else
-            test -f "$HOME/.local/share/applications/pharos.desktop"
+            DESKTOP_FILE="$HOME/.local/share/applications/pharos.desktop"
+            test -f "$DESKTOP_FILE"
+            grep -q 'pharos::run_pharos_app' "$DESKTOP_FILE"
+            test -f "${XDG_STATE_HOME:-$HOME/.local/state}/pharos-install.log"
+
+            Rscript -e 'pharos::run_pharos_app(port = 3838L, launch.browser = FALSE, auto_shutdown = TRUE)' >/tmp/pharos_ci.log 2>&1 &
+            APP_PID=$!
+            READY=0
+            for _ in $(seq 1 60); do
+              if curl -sf --max-time 1 http://127.0.0.1:3838 | grep -q "Pharos"; then
+                READY=1
+                break
+              fi
+              sleep 0.5
+            done
+            kill "$APP_PID" 2>/dev/null || true
+            [ "$READY" -eq 1 ] || { cat /tmp/pharos_ci.log; exit 1; }
           fi
           Rscript -e 'stopifnot(requireNamespace("pharos", quietly = TRUE)); cat("Installed pharos:", as.character(packageVersion("pharos")), "\n")'

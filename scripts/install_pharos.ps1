@@ -129,7 +129,7 @@ tryCatch(
   pak::pak("$Repo@*release", upgrade = FALSE, ask = FALSE),
   error = function(e) {
     msg <- conditionMessage(e)
-    if (grepl("No release|not found|404", msg, ignore.case = TRUE)) {
+    if (grepl("Can't find any release|No release|not found|404", msg, ignore.case = TRUE)) {
       pak::pak("$Repo", upgrade = FALSE, ask = FALSE)
     } else {
       stop(e)

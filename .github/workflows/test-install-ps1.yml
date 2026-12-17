@@ -45,24 +45,55 @@ jobs:
 
       - name: Hide R from PATH when testing without-r
         if: matrix.has_r == 'false'
-        shell: ${{ matrix.shell }}
+        shell: pwsh
         run: |
           # Remove any pre-installed R from Program Files so winget path is exercised
           Get-ChildItem "C:\Program Files\R" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
       - name: Run install_pharos.ps1 -NoLaunch
-        shell: ${{ matrix.shell }}
+        shell: pwsh
         run: |
-          & .\scripts\install_pharos.ps1 -NoLaunch
+          if ("${{ matrix.shell }}" -eq "powershell") {
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_pharos.ps1 -NoLaunch
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            & .\scripts\install_pharos.ps1 -NoLaunch
+          }
 
-      - name: Verify Pharos installation and Desktop shortcut
-        shell: ${{ matrix.shell }}
+      - name: Verify Pharos installation, shortcut properties, and live Shiny boot
+        shell: pwsh
         run: |
           $desktop = [Environment]::GetFolderPath("Desktop")
           if (-not $desktop -or -not (Test-Path $desktop)) { $desktop = "$env:USERPROFILE\Desktop" }
           $lnk = Join-Path $desktop "Pharos.lnk"
           if (-not (Test-Path $lnk)) { throw "Missing Desktop shortcut: $lnk" }
-          $rscript = (Get-ChildItem "C:\Program Files\R\R-*\bin\Rscript.exe", "$env:LOCALAPPDATA\Programs\R\R-*\bin\Rscript.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
-          if (-not $rscript) { $rscript = (Get-Command Rscript.exe).Source }
+
+          $wsh = New-Object -ComObject WScript.Shell
+          $sc = $wsh.CreateShortcut($lnk)
+          if (-not (Test-Path $sc.TargetPath)) { throw "Shortcut TargetPath missing: $($sc.TargetPath)" }
+          if ($sc.Arguments -notmatch "pharos::run_pharos_app") { throw "Unexpected shortcut Arguments: $($sc.Arguments)" }
+          $iconFile = ($sc.IconLocation -split ",")[0]
+          if (-not $iconFile -or -not (Test-Path $iconFile)) { throw "Shortcut IconLocation missing: $($sc.IconLocation)" }
+
+          $rscript = $sc.TargetPath
           & $rscript -e 'stopifnot(requireNamespace("pharos", quietly = TRUE)); cat("Installed pharos:", as.character(packageVersion("pharos")), "\n")'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Boot Shiny headless and verify HTTP response
+          $proc = Start-Process -FilePath $rscript -ArgumentList "-e", "pharos::run_pharos_app(port = 3838L, launch.browser = FALSE, auto_shutdown = TRUE)" -PassThru -NoNewWindow
+          $ready = $false
+          try {
+            for ($i = 0; $i -lt 60; $i++) {
+              try {
+                $resp = Invoke-WebRequest -Uri "http://127.0.0.1:3838" -UseBasicParsing -TimeoutSec 2
+                if ($resp.StatusCode -eq 200 -and $resp.Content -match "Pharos") {
+                  $ready = $true
+                  break
+                }
+              } catch {}
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $ready) { throw "Pharos Shiny server failed to respond on http://127.0.0.1:3838" }
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+          }
